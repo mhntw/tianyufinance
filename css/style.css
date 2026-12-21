@@ -164,8 +164,7 @@
   --ty-nav-text:      var(--ty-text);
   --ty-nav-active-bg: var(--ty-blue-2);   /* 菜单 hover/active 底（蓝·高亮） */
   --ty-nav-active:    #3a66d4;            /* 菜单选中文字：品牌蓝，白底清晰 */
-  --nav-w: 120px;     /* 侧栏展开宽（旧版 JS 初始化时也强制设 120px，此处为 CSS 默认/兜底） */
-  --nav-w-active: var(--nav-w);           /* 当前侧栏宽（JS 收起时切为 50px） */
+  --nav-w: 120px;     /* 侧栏固定宽度（不做折叠/收起） */
   --ty-white: #fff;   /* 纯白（背景/文字/边框通用），收敛原先散落的 #fff 字面量 */
   --ty-scrim: 28, 40, 60;  /* 暗色遮罩/阴影统一色相（墨蓝），供 rgba(var(--ty-scrim), a) 使用；替代散落的 20,28,38 / 2,36,51 / 40,46,56 */
  /* 纯黑（阴影/描边等），收敛原 6 处 #000 */
@@ -271,7 +270,6 @@ img, svg { display: block; max-width: 100%; }
 
 /* ---------- 通用工具类（原 jdy-base.css §4 尾部） ---------- */
 .pull-right { float: right; }
-.paddingB5 { padding-bottom: var(--sp-2); }
 .relative { position: relative; }
 .absolute { position: absolute; }
 
@@ -389,8 +387,8 @@ img, svg { display: block; max-width: 100%; }
   /* 清理：去掉与内容区交界的「同色实心 box-shadow 向右延伸」（原卡片式分层视觉）。
      布局已是通栏直角平铺风格，侧栏作为固定左列、内容区在其右侧，二者干净直角相邻，
      不再需要阴影过渡 / 圆角对比。 */
-  width: var(--nav-w-active);
-  min-width: var(--nav-w-active);
+  width: var(--nav-w);
+  min-width: var(--nav-w);
   height: 100%;              /* 撑满父级 .layout-body，到顶到底 */
   flex-shrink: 0;            /* 防止被内容区压缩 */
   background: var(--ty-nav-bg);
@@ -403,7 +401,6 @@ img, svg { display: block; max-width: 100%; }
   flex-direction: column;
   user-select: none;
   position: relative;
-  transition: width .2s ease;   /* 「收起导航」平滑收窄 */
 }
 
 /* 菜单滚动区：flex:1 撑满中间高度，溢出自动滚动；菜单不足整屏时紧凑靠上排列（非 space-evenly 拉开） */
@@ -419,44 +416,6 @@ img, svg { display: block; max-width: 100%; }
      只在块之间生效（首项前/末项后不加），且不影响 position:fixed 的浮层。 */
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-2);   /* 左右 4→6px：与条目 10px 圆角相衬，蓝块两侧不再贴边 */
-}
-
-/* 收起（宽 50px）：菜单文字 JS 隐藏，仅留图标居中；标题本身必须保留（text-align:center 让图标水平居中） */
-.sidenav.collapsed .nav-group-title,
-.sidenav.collapsed .nav-direct-title { text-align: center; }
-.sidenav.collapsed .nav-text { display: none; }   /* 收起后只留图标，与参考实现一致 */
-.sidenav.collapsed .nav-group { justify-content: center; }
-
-/* 侧栏底部操作区（含「收起导航」按钮，旧版另有浅色模式按钮，已随暗色模式删除） */
-.nav-op-wrapper {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-3);
-  padding: var(--sp-3) 0 var(--sp-1);
-  margin-top: auto;          /* 贴侧栏底部 */
-}
-.sidenav.collapsed .nav-op-wrapper {
-  flex-direction: column;
-  gap: var(--sp-2);
-  align-items: center;
-}
-.nav-op-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 7px;
-  cursor: pointer;
-  color: var(--ty-nav-text);
-  transition: background .15s, color .15s;
-}
-.nav-op-btn:hover { background: var(--ty-nav-active-bg); }
-.nav-op-ico {
-  width: 18px;
-  height: 18px;
-  display: block;
 }
 
 /* 导航分组（账簿 / 报表） */
@@ -1059,26 +1018,6 @@ select:not([class]):focus { border-color: var(--ty-blue); }
 .filter-item .chk { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-md); color: var(--ty-text); cursor: pointer; white-space: nowrap; }
 .filter-item .chk input { margin: 0; }
 
-.page-title {
-  font-size: var(--fs-xl);
-  font-weight: 400;
-  color: var(--ty-text);
-  position: relative;
-  padding-left: var(--sp-3);
-}
-
-.page-title::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 14px;
-  background: var(--ty-blue);
-  border-radius: 2px;
-}
-
 /* 页面内的段落/提示，与 page-actions 首行拼接成同一张白卡 */
 .page > p,
 .page > .settle-actions,
@@ -1276,9 +1215,6 @@ select:not([class]),
   overflow-y: auto;
   vertical-align: middle;
 }
-.inp-multi option { padding: var(--sp-1) var(--sp-1); }
-.inp-multi option:hover,
-.inp-multi option:checked { background: var(--ty-blue-2); }
 
 /* 查询栏筛选框：横向排列（label 在控件左侧），与全站 .filter-item 一致；
     custom-page-search-wrapper 内 .fold_vertical_item_box 即 label(display:inline-block)+控件横向并排 */
@@ -1448,31 +1384,9 @@ label.req::before {
 }
 .form-hint:empty { display: none; }
 
-/* 复选/单选行：缩进与表单 label 列宽对齐（96px label + 14px 左内距 = 110px） */
-.chk-row,
-.radio-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3) 0 110px;
-  font-size: var(--fs-md);          /* 13px，与表单标签一致 */
-  color: var(--ty-text-2);
-  cursor: pointer;
-}
-.chk-row input,
-.radio-row input { margin: 0; }
-
 /* 内联复选标签（资产/报表选项等，无表单标签缩进场景）：与 .chk-row 视觉统一 */
 .chk { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-md); color: var(--ty-text-2); cursor: pointer; user-select: none; }
 .chk input { accent-color: var(--ty-btn); margin: 0; }
-
-/* 单选组横向排列（如系统参数-纳税性质） */
-.radio-group { display: flex; align-items: center; gap: var(--sp-3); }
-.radio-group .radio-row {
-  padding-left: 0;
-  width: auto;
-  flex: 0 0 auto;
-}
 
 /* ============================================================
  * 数据表格（式紧凑网格）
@@ -2069,8 +1983,7 @@ label.req::before {
 }
 .vh-left select, .vh-left input { font-size: var(--fs-md); }
 /* 凭证号 readonly，紧凑宽度 */
-#vNo { width: 40px; text-align: center; font-size: var(--fs-md); }
-.vh-no-label, .vh-date-label { color: var(--ty-text-2); }
+#vNo { width: 40px; text-align: center; font-size: var(--fs-md); }.vh-date-label{ color: var(--ty-text-2); }
 /* 【2026-10-04】配合上面 .voucher-head-row 的换行：给中间标题一个可读下限（220px）。
    否则中间列（flex-basis 0）会被压到极窄，标题"记账凭证"退化成竖排单字才轮到换行。
    宽度充足时 flex-grow:1 仍会吃掉全部剩余空间，位置与原先一致。 */
@@ -2447,48 +2360,12 @@ label.req::before {
   font-weight: 400;
 }
 
-/* ============================================================
- * 期末结账
- * ============================================================ */
-.settle-actions {
-  display: flex;
-  gap: var(--sp-3);
-  flex-wrap: wrap;
-  padding: var(--sp-3);
-  border-bottom: 1px solid var(--ty-border);
-}
-
-.settle-info,
-.settle-est {
-  padding: var(--sp-3) var(--sp-3);
-  font-size: var(--fs-md);
-  border-bottom: 1px solid var(--ty-border);
-}
-
-.settle-est {
-  color: var(--ty-text-2);
-  border-radius: 0 0 3px 3px;
-}
-
-.settle-info b,
-.settle-est b { color: var(--ty-text); }
-
 .tag {
   display: inline-block;
   padding: var(--sp-1) var(--sp-3);
   font-size: var(--fs-md);
   border-radius: 10px;
   margin-left: var(--sp-1);
-}
-
-.tag-open {
-  color: var(--ty-green);
-  background: var(--ty-green-bg);
-}
-
-.tag-closed {
-  color: var(--st-hl-fg);   /* 原橙字在浅黄底仅 2.24，改深黄棕 5.95 */
-  background: var(--st-warn-bg);
 }
 
 .tag-current {
@@ -2764,19 +2641,7 @@ label.req::before {
    现统一为「一起撑满」：两者都取行内剩余宽度，右边缘对齐。
    .inp-pin（数量这类定宽小输入框）保持 130px 不动。 */
 .modal-box .form-row .inp-sel { flex: 1; width: auto; min-width: 0; font-size: var(--fs-md); }
-
-/* 云同步登录弹窗：主操作占满表单宽度，视觉稳重 */
-.cl-actions { padding: var(--sp-3) var(--sp-4) 0; }
 .cl-actions .btn-primary { width: 100%; height: 34px; font-size: var(--fs-md); }
-
-/* 登录辅助操作：验证码登录 / 注册，做成轻量文字链接组 */
-.cl-links {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-4);
-  padding: var(--sp-3) var(--sp-4) 0;
-}
 .cl-links .btn {
   height: auto;
   padding: 0;
@@ -2787,16 +2652,6 @@ label.req::before {
   line-height: var(--lh-base);
 }
 .cl-links .btn:hover { text-decoration: underline; color: var(--ty-blue-dark); }
-
-/* 登录弹窗底部提示：与上方内容用虚线分隔，避免贴底 */
-.cl-hint {
-  margin: var(--sp-3) var(--sp-4) var(--sp-4);
-  padding-top: var(--sp-3);
-  border-top: 1px dashed var(--ty-border-2);
-  font-size: var(--fs-md);
-  color: var(--ty-text-3);
-  line-height: var(--lh-base);
-}
 
 /* 宽弹窗表单： left/right 两栏布局 */
 .modal-box.modal-wide {
@@ -2821,30 +2676,50 @@ label.req::before {
 .modal-box.modal-wide .form-grid .form-row-full { grid-column: 1 / -1; }
 .modal-box.modal-wide .form-grid .form-row-full .inp { max-width: 600px; }
 
-/* 【2026-10-27】固定资产卡片弹窗（新增/编辑）布局收紧，只作用于 #assetModal，
-   不影响同样用 .modal-wide 的其它弹窗（工资、凭证等 5 处）。两个问题：
-   ① label 折行 —— 最长的「资产购入对方科目」9 字 ×13px + 必填星号 ≈ 123px，
-      而原宽 92px 装不下，label 折成两行；同一网格行里左右两个字段高度错位，
-      看起来就像"行在换行"。现在给到 134px 并禁止折行 ——
-      实测最长的是「预计使用期数(月)」10 字 + 星号 ≈ 129px，134px 刚好够（128 会溢出压住输入框）。
-   ② 输入框统一宽度 —— 所有行内输入框一律 120px（不按类型分档，否则长短参差显得乱）。
-      这个值由最紧的一行倒推：弹窗 780 − 两列 → 每列 390，减 form-row 左右内距 36 = 354 可用；
-      「残值率 / 期初累计折旧 / 月折旧额」右侧还有 .form-hint 提示（nowrap，最长
-      「截至 2026-08 月末」约 82px，含 6px 外边距），134 + 10 + 120 + 6 + 82 = 352 ≤ 354。
-      备注独占整行，取 240px（= 2×120，与两列节奏对齐）。 */
-#assetModal .form-row { flex-wrap: nowrap; }
+/* 【2026-12-21 固定资产卡片弹窗布局重做】只作用于 #assetModal，不影响其他 .modal-wide。
+   原实现把输入框硬限制为 120px，并把 label 与提示都设成 nowrap；窗口稍窄时两栏被挤，
+   科目名/日期/提示被截断，左右行高也容易错位。现在：
+   ① 弹窗加宽到 920px（仍受 100vw - 32px 上限约束）；
+   ② 输入框吃满标签右侧剩余宽度，不再固定 120px；
+   ③ 辅助提示换到输入框下一行，允许换行，不再挤压输入框；
+   ④ 窗口 ≤760px 自动改单栏，避免两栏在窄屏下继续挤压。 */
+#assetModal .modal-box.modal-wide { width: 920px; }
+#assetModal .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+#assetModal .form-row {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--sp-3);
+}
 #assetModal .form-row > label {
-  width: 134px;
-  flex: 0 0 134px;
-  white-space: nowrap;          /* 关键：label 永不折行（最长「预计使用期数(月)」约 129px） */
+  width: 148px;
+  flex: 0 0 148px;
+  white-space: nowrap;
 }
 #assetModal .form-row .inp,
-#assetModal .form-row .inp-sel { width: 100%; max-width: 120px; }
-/* 日期例外：Chromium 的原生 date 控件有最小内容宽度（yyyy/mm/dd + 日历图标），
-   120px 会把日期截成「2024/08/3C」（实测），故单独给到 138px。
-   这是控件差异，不是排版不齐 —— 同样带箭头图标的 select 在 120px 下显示正常。 */
-#assetModal .form-row input[type="date"] { max-width: 138px; }
-#assetModal .form-row-full .inp { max-width: 240px; }
+#assetModal .form-row .inp-sel {
+  width: auto;
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: none;
+}
+#assetModal .form-row input[type="date"] { max-width: none; }
+#assetModal .form-row .form-hint {
+  flex: 1 1 calc(100% - 160px);
+  margin-left: 160px;
+  white-space: normal;
+  line-height: 1.45;
+}
+#assetModal .form-row-full .inp { max-width: none; }
+#assetModal .form-row-full > #assetEditHint {
+  flex: 1 1 100%;
+  margin-left: 0;
+  white-space: normal;
+  line-height: 1.5;
+}
+#assetModal .form-row .btn-link { flex: 0 0 auto; }
+@media (max-width: 760px) {
+  #assetModal .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
 /* 分组标题（新增卡片"基本信息"等） */
 .form-section-title {
   grid-column: 1 / -1;
@@ -2914,15 +2789,6 @@ label.req::before {
   gap: var(--sp-2);
   padding: var(--sp-4);
 }
-
-/* 紧凑版弹窗操作栏（紧贴上方表格/卡片） */
-.modal-actions-tight { padding: var(--sp-2) var(--sp-4) 0; }
-
-/* flex 间隔元素（把按钮推到右侧） */
-.flex-gap { flex: 1; }
-
-/* 弹窗内提示文字（紧接 modal-actions-tight 下方） */
-.modal-tip { margin: var(--sp-2) var(--sp-4) 0; }
 
 /* 【2026-10-27 移除「首个子元素自动变主按钮」规则】
    原规则是 `.modal-actions .btn:first-child { 白字蓝底 }`，靠"在不在第一位"隐式决定主色，结果是：
@@ -3157,73 +3023,8 @@ label.req::before {
   height: 28px;
   font-size: var(--fs-md);
 }
-/* 结转成本预估/凭证设置：子标题 + 提示小字（subTitle） */
-.settle-tmpl-sub {
-  margin: var(--sp-3) 0 var(--sp-1);
-  font-size: var(--fs-md);
-  font-weight: 400;
-  color: var(--ty-text);
-}
 .settle-tmpl-form .settle-tmpl-sub:first-of-type { margin-top: var(--sp-1); }
-.settle-tmpl-tip {
-  font-size: var(--fs-md);
-  color: var(--ty-text-3);
-  white-space: nowrap;
-}
-.settle-tmpl-num { width: 110px !important; }
-/* 凭证分类 radio（ty-radio） */
-.settle-tmpl-radios {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-}
-.settle-tmpl-radios .ty-radio,
-.settle-tmpl-cb {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-md);
-  color: var(--ty-text);
-  cursor: pointer;
-}
-.settle-tmpl-radios .ty-radio input,
-.settle-tmpl-cb input {
-  width: 14px;
-  height: 14px;
-  accent-color: var(--ty-blue);
-  cursor: pointer;
-}
-.settle-tmpl-help {
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: var(--ty-blue);
-  color: var(--ty-white);
-  font-size: var(--fs-2xs);
-  font-style: normal;
-  line-height: var(--lh-tight);
-  text-align: center;
-  cursor: help;
-  flex-shrink: 0;
-}
-
-/* 新增自定义模板面板（userDefinedTable 分录表格） */
-.settle-tmpl-new { padding-top: var(--sp-1); }
-.settle-tmpl-new-head { padding-bottom: var(--sp-1); }
-.settle-tmpl-new-top {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  padding: var(--sp-1) 0;
-}
-.settle-tmpl-new-top .settle-tmpl-new-name { flex: 1; }
 .settle-tmpl-new-top .settle-tmpl-head-right { margin-left: auto; }
-.settle-tmpl-new-name {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2) 0;
-}
 .settle-tmpl-new-name .label--315S5 {
   width: 107px;
   flex: 0 0 107px;
@@ -3236,11 +3037,6 @@ label.req::before {
   max-width: 420px;
   height: 28px;
   font-size: var(--fs-md);
-}
-.settle-tmpl-label-req::before {
-  content: '*';
-  color: var(--ty-red);
-  margin-right: var(--sp-1);
 }
 
 .settle-tmpl-new-head .flex--3nLNX {
@@ -3255,11 +3051,6 @@ label.req::before {
   font-size: var(--fs-md);
   color: var(--ty-text);
   text-align: right;
-}
-.settle-tmpl-word-sel {
-  width: 130px;
-  height: 28px;
-  font-size: var(--fs-md);
 }
 /* 分录表格（ag-grid：操作68 / 摘要200 / 会计科目408 / 方向80 / 金额130） */
 .settle-tmpl-grid {
@@ -3433,26 +3224,6 @@ label.req::before {
 .tmpl-op-del { color: var(--ty-text-3); }   /* 原 --ty-content-bg(#f0f0f0) 与白底 1.00＝按钮看不见，hover 才变红；改三级文字灰，弱化但可见 */
 .tmpl-op-del::before { content: '−'; font-size: var(--fs-xl); }
 .tmpl-op-del:hover { background: var(--ty-red-bg); color: var(--ty-red); }
-/* 金额取数规则帮助 */
-.settle-tmpl-rule { margin-top: var(--sp-3); }
-.settle-tmpl-rule-link {
-  font-size: var(--fs-md);
-  color: var(--ty-blue);
-  cursor: pointer;
-}
-.settle-tmpl-rule-link:hover { text-decoration: underline; }
-.settle-tmpl-rule-tip {
-  margin-top: var(--sp-2);
-  padding: var(--sp-3) var(--sp-3);
-  background: var(--st-panel-bg);
-  border: 1px solid var(--ty-border);
-  border-radius: 4px;
-  font-size: var(--fs-md);
-  color: var(--ty-text-2);
-  line-height: var(--lh-base);
-}
-.settle-tmpl-rule-tip p { margin: 0 0 var(--sp-1); font-weight: 400; color: var(--ty-text); }
-.settle-tmpl-rule-tip ol { margin: 0; padding-left: var(--sp-4); }
 
 /* ============================================================
  * 云端登录弹窗
@@ -3501,11 +3272,6 @@ label.req::before {
 .toast.success { background: rgba(22, 163, 74, .95); }
 
 .subjBody .flags, #subjBody .flags { color: var(--ty-text-2); font-size: var(--fs-md); }
-.chk-group { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); align-items: center; }
-.chk-group label { font-size: var(--fs-md); color: var(--ty-text); }
-
-/* 凭证分录：数量/核算项目列宽度收敛 */
-#vRows .v-qty { width: 78px; }
 
 /* 摘要列：可编辑但无输入框外观（纯文本手感，聚焦也不显边框/底色） */
 #vRows .v-summary {
@@ -4035,11 +3801,6 @@ label.req::before {
 .fv3 .fv3-f { font-size: var(--fs-md); display: inline-block; margin-right: var(--sp-1); color: var(--ty-text); letter-spacing: 0; line-height: var(--lh-base); font-weight: 400; }
 .fv3 .fv3-v { font-size: var(--fs-md); word-break: normal; white-space: nowrap; color: var(--ty-text); line-height: var(--lh-base); font-weight: 600; }
 
-/* fv4：竖排居中（预计可用资金运算项 / 资金比率） */
-.fv4 { display: flex; flex-direction: column; align-items: flex-start; }
-.fv4 .fv4-f { color: var(--ty-text-2); display: inline-block; margin-right: var(--sp-1); font-size: var(--fs-md); letter-spacing: 0; font-weight: 400; }
-.fv4 .fv4-v { color: var(--ty-text); font-size: var(--fs-md); letter-spacing: 0; font-weight: 400; word-break: normal; white-space: nowrap; text-align: left; }
-
 /* fv5：左标签右值（费用占收入比）
    【2026-10-04】与 fv7/fv8 一并由竖排改横排，口径统一。 */
 .fv5 { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); }
@@ -4048,13 +3809,7 @@ label.req::before {
    上方「比率类值统一降级」的注释（净利润率 / 毛利率 / 费用占比）已经写明三者都该降级，
    但 .fv5-v 漏了颜色——净利润率走 .fv7-v.is-rate、毛利率走 .fv8-v 都是灰，只有
    「费用占收入比」是深色，同一角色的比率出现两个颜色。补上即三处一致。 */
-.fv5 .fv5-v { font-size: var(--fs-md); color: var(--ty-text-2); font-weight: 400; word-break: normal; white-space: nowrap; text-align: right; letter-spacing: 0; line-height: var(--lh-base); }
-
-/* fv6：较上期/较同期 行（左字右值 + 三角） */
-.fv6 { display: flex; align-items: center; }
-.fv6 .fv6-f, .fv6 .fv6-v { font-size: var(--fs-md); color: var(--ty-text-2); letter-spacing: 0; text-align: right; font-weight: 400; word-break: keep-all; }
-.fv6 .ic-dec { color: var(--ty-green); font-size: var(--fs-xl); }   /* 减=绿 */
-.fv6 .ic-inc { color: var(--ty-red); font-size: var(--fs-xl); }   /* 增=红 */
+.fv5 .fv5-v { font-size: var(--fs-md); color: var(--ty-text-2); font-weight: 400; word-break: normal; white-space: nowrap; text-align: right; letter-spacing: 0; line-height: var(--lh-base); }   /* 增=红 */
 
 /* fv7：左标签 / 右金额 同行。现仅剩「净利润率」一行在用（走 .is-rate 降级），
    原来的净利润 / 收入 / 成本 / 费用四行合计行已改 .fv1（见下方 .detail .fv1 的说明）。
@@ -4098,10 +3853,7 @@ label.req::before {
   vertical-align: middle;
   border-left: 4px solid transparent;
   border-right: 4px solid transparent;
-}
-.ic-inc { border-bottom: 6px solid var(--ty-red); }    /* 增·红（向上三角） */
-.ic-dec { border-top: 6px solid var(--ty-green); }       /* 减·绿（向下三角） */
-.ic-neutral { border-bottom: 6px solid var(--ty-blue); } /* 无数据·中性灰（待数据就绪后 JS 动态切 inc/dec） */
+} /* 无数据·中性灰（待数据就绪后 JS 动态切 inc/dec） */
 
 .detail-split-wrapper { display: flex; align-items: flex-start; padding: var(--sp-2) var(--card-pad-x) var(--sp-4); margin-top: var(--sp-1); }   /*  .detail-split-wrapper padding:8px 0 16px;margin-top:2px；横向补齐 --card-pad-x 与 .padding 对齐 */
 .detail-split { flex: 1; text-align: left; }
@@ -4150,7 +3902,6 @@ label.req::before {
 .cost-card .padding { padding: var(--sp-5) var(--card-pad-x); }   /* 费用卡：上下边距与其他卡片统一调大 */
 
 .marginT24 { margin-top: var(--sp-5); }
-.marginT8 { margin-top: var(--sp-2); }
 
 /* ============================================================
  * 顶部栏：账套/期间下拉（ty-layout-accountselect 复刻）
@@ -4548,11 +4299,6 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
    若不排除，会在表格中间多画出两条橙线。排除不带 rowspan 的首格即可：
    带 rowspan 的那一格纵跨 3 行，本身就是一条连续的定位竖线。 */
 .gl-grid tr.row-hl > td:first-child:not([rowspan]) { box-shadow: none; }
-
-/* ============================================================
- * 凭证审核状态标签 / 现金流量
- * ============================================================ */
-.status-tag { display: inline-block; padding: var(--sp-1) var(--sp-2); border-radius: 10px; font-size: var(--fs-md); }
 .status-tag.ok { background: var(--ty-green-bg); color: var(--ty-green); }
 .status-tag.warn { background: var(--st-warn-bg); color: var(--st-hl-fg); }   /* 橙字在白/浅黄底仅 2.09~2.24，改深黄棕 5.54 */
 .status-tag.muted { background: var(--ty-blue-2); color: var(--ty-muted); }
@@ -4563,17 +4309,6 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
 
 /* 结账前检查清单 */
 .settle-check-wrap { margin: var(--sp-1) 0 var(--sp-4); }
-.settle-check-head {
-  font-size: var(--fs-md);
-  font-weight: 400;
-  color: var(--ty-text);
-  margin-bottom: var(--sp-2);
-}
-.settle-check-list {
-  border: 1px solid var(--ty-border);
-  border-radius: 4px;
-  overflow: hidden;
-}
 .settle-check-item {
   display: flex;
   align-items: center;
@@ -4601,8 +4336,6 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
 .settle-check-item.is-fail .settle-check-tip { color: var(--ty-red); }
 .settle-check-label { flex: 0 0 auto; color: var(--ty-text); }
 .settle-check-tip { flex: 1 1 auto; text-align: right; }
-/* 检查项处置策略 */
-.settle-check-cfg { margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-3); background: var(--ty-content-bg); border: 1px solid var(--ty-content-bg); border-radius: 6px; }
 .scc-head { font-size: var(--fs-md); color: var(--ty-text-2); margin-bottom: var(--sp-2); }
 .scc-row { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-1) 0; }
 .scc-row + .scc-row { border-top: 1px dashed var(--ty-content-bg); }
@@ -4661,8 +4394,6 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
   border-bottom: 1px solid var(--ty-border);
   gap: var(--sp-3);
 }
-.settle-operate-left,
-.settle-operate-right { display: flex; align-items: center; gap: var(--sp-3); }
 /* 【2026-10-31 删除】结账页旧工具条：.settle-layout-toggle（布局切换开关）与
    .settle-drop / .settle-drop-menu（下拉菜单）。三者连同子选择器在 index.html / js/ 全仓 0 命中。
    【2026-11-03 删除】期末处理顶部批量操作栏（全选 / 重新测算 / 批量生成凭证）连同
@@ -4680,12 +4411,6 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
   border-bottom: 1px solid var(--ty-border);
   font-size: var(--fs-md);
   color: var(--ty-text-2);
-}
-.settle-period-bar select {
-  padding: var(--sp-1) var(--sp-2);
-  border: 1px solid var(--ty-border);
-  border-radius: 4px;
-  font-size: var(--fs-md);
 }
 
 /* 结账区块 */
@@ -4772,13 +4497,6 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
    「已结/转：」竖排。两处 nowrap 后合计仍小于 180px 最小卡宽，不会溢出。 */
 .settle-stat-label { color: var(--ty-text-2); white-space: nowrap; }
 .settle-stat .val { color: var(--ty-text); font-weight: 400; text-align: right; white-space: nowrap; }
-.settle-tip {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-md);
-  color: var(--ty-text-3);
-}
 .settle-tip-icon { color: var(--st-hl-fg); font-style: normal; }   /* 同上：原橙 2.24 在浅黄底不达标 */
 
 /* 卡片底部 */
@@ -4837,7 +4555,6 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
   line-height: var(--lh-tight);
 }
 .settle-link:hover { color: var(--ty-blue-dark); }
-.settle-link-inline { display: inline-flex; margin-top: var(--sp-2); font-size: var(--fs-md); }
 .settle-card.settle-card-disabled .settle-card-op .settle-link {
   color: var(--ty-text-3);
   cursor: not-allowed;
@@ -5079,19 +4796,6 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
   border-style: dashed;
 }
 .settle-month.disabled:hover { border-color: var(--ty-border-2); }
-
-/* 结账页面内嵌的账套级开关选项 */
-.settle-option {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin: var(--sp-1) 0 var(--sp-2);
-  padding: var(--sp-1) 0;
-  cursor: pointer;
-  color: var(--ty-text-1);
-  font-size: var(--fs-md);
-}
-.settle-option input[type="checkbox"] { cursor: pointer; }
 
 /* 结账操作按钮行 */
 .settle-close-ops {
@@ -5501,8 +5205,6 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
  * th 的 height 就是整行高，无需再加边框增量）。前两列 rowspan=2，不参与第二行。 */
 #tbGrid thead tr:nth-child(2) th { top: var(--grid-row-h); }
 
-.page-title { font-size: var(--fs-xl); font-weight: 400; color: var(--ty-text); margin: 0; }
-
 /* 凭证字卡片：默认行高亮 + 操作链接 */
 .vw-default { font-weight: 600; color: var(--ty-text); }
 /* 窄卡（凭证字 / 账套管理 / 部门）：内容只有三四列的短表，拉满 1200px 会让「名称」列
@@ -5598,19 +5300,10 @@ td.empty-hint, div.empty-hint, span.empty-hint, p.empty-hint, li.empty-hint {
 /* 表单行控件区（form-row 的 label 右对齐 90px 由全局 .form-row 提供）：
    控件区 flex:1 撑满剩余宽度，按钮组/开关/提示语在此排布 */
 .form-row .set-ctrl { flex: 1; }
-.set-switch { position: relative; width: 44px; height: 24px; display: inline-block; }
-.set-switch input { display: none; }
-.set-switch .slider { position: absolute; inset: 0; background: var(--ty-blue-2); border-radius: 12px; cursor: pointer; transition: .2s; }
-.set-switch .slider::before { content: ''; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: var(--ty-white); border-radius: 50%; transition: .2s; }
-.set-switch input:checked + .slider { background: var(--ty-blue); }
-.set-switch input:checked + .slider::before { transform: translateX(20px); }
 
 /* 设置行辅助说明文字：统一字号/颜色/行高，段落上下留白由具体位置控制 */
 .set-hint { color: var(--ty-text-3); font-size: var(--fs-md); line-height: var(--lh-base); }
 .set-ctrl .set-hint { margin: 0 0 0 var(--sp-2); }
-/* 设置行动态值层级：主值（主色）/ 次值（次要色） */
-.set-val-main { font-weight: 400; color: var(--ty-text); }
-.set-val-sub { color: var(--ty-text-2); }
 /* 数据与安全页表格（账套管理/操作日志）复用 grid-wrap 的自适应列宽 + 超宽横向滚动，
    整圈外框由内部 .grid 的 border 提供，与 .grid 全局规则一致。 */
 
@@ -5873,8 +5566,6 @@ tr.log-row-reopen td { color: var(--ty-red); font-weight: 500; }
 .ed-foot-row { background: var(--st-warn-bg); font-weight: 400; }
 .ed-foot-row .col-name { color: var(--ty-text); }
 
-.ed-pagination { margin-top: var(--sp-3); }
-
 /* ============================================================
  * 起止期间选择器（触发框 + 左右两栏「开始/结束期间」下拉面板）
  * 触发框内联 label「期间」，与截图一致；面板 = fixed 全屏遮罩 + box 贴触发框下方
@@ -6125,12 +5816,9 @@ tr.log-row-reopen td { color: var(--ty-red); font-weight: 500; }
      .indent-N        —— 非表格树（.dl-tn 行、左树 li、下拉子级 div）
      .grid .indent-N  —— 表格单元格上的缩进（报表子项 td），需压过 .grid td 的内边距
    数值集中在 --ind-N，改一处全站同步。 */
-:root { --ind-1: 4px; --ind-2: 18px; --ind-3: 32px; --ind-4: 46px; --ind-5: 60px; }
-.indent-1, .grid .indent-1 { padding-left: var(--ind-1); }
+:root { --ind-1: 4px; --ind-2: 18px; --ind-3: 32px; --ind-4: 46px; --ind-5: 60px; }.grid .indent-1{ padding-left: var(--ind-1); }
 .indent-2, .grid .indent-2 { padding-left: var(--ind-2); }
-.indent-3, .grid .indent-3 { padding-left: var(--ind-3); }
-.indent-4, .grid .indent-4 { padding-left: var(--ind-4); }
-.indent-5, .grid .indent-5 { padding-left: var(--ind-5); }
+.indent-3, .grid .indent-3 { padding-left: var(--ind-3); }.grid .indent-4{ padding-left: var(--ind-4); }.grid .indent-5{ padding-left: var(--ind-5); }
 .dl-tn:hover { background: var(--ty-blue-2, var(--ty-blue-2)); }
 .dl-tn:focus { outline: none; background: var(--ty-blue-2); box-shadow: inset 0 0 0 1px var(--ty-blue); }   /* 键盘聚焦行 */
 .dl-tn-parent { font-weight: 500; }

@@ -771,8 +771,7 @@ function exportGl() {
   }), '总账_' + month);
   H.showToast('已导出总账_' + month, 'success');
 }
-// 挂到全局 + 绑定按钮
-globalThis.__exportGl = exportGl;
+// 绑定导出按钮
 var bGlExport = document.getElementById('btnGlExport');
 if (bGlExport) bGlExport.addEventListener('click', exportGl);
 
@@ -838,7 +837,6 @@ function exportDl() {
   safeExport(wb, fname);
   H.showToast('已导出' + fname, 'success');
 }
-globalThis.__exportDl = exportDl;
 var bDlExport = document.getElementById('btnDlExport');
 if (bDlExport) bDlExport.addEventListener('click', exportDl);
 

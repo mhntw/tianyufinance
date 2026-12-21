@@ -896,7 +896,7 @@ function refreshSystemSettings() {
   refreshVoucherWord();
   // 部门档案卡片（2026-10-27 从工资页迁入）：与凭证字同页同构，资产卡片的部门下拉共用这份档案
   refreshDeptCard();
-  // 云同步卡（WebDAV）：与设置页一并刷新配置与上次同步信息
+  // 备份与恢复卡（WebDAV）：与设置页一并刷新配置与上次同步信息
   if (globalThis.__renderCloudSync) globalThis.__renderCloudSync();
 }
 

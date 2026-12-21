@@ -107,7 +107,7 @@ function syncBookScope() {
 // ============================================================
 // 首页主刷新入口
 // ============================================================
-// opts.skipTip：卡片切换期间时的内部重绘，不重复触发云备份提醒（它是一次异步判定）
+// opts.skipTip：卡片切换期间时的内部重绘，不重复触发备份提醒（它是一次异步判定）
 function refreshHome(opts) {
   opts = opts || {};
   syncBookScope();
@@ -140,7 +140,7 @@ globalThis.__showHomeUpdateTip = function (latest, asset) {
   checkUpdateTip();
 };
 
-/* ---------------- 首页「云备份」提醒（被动一条，纯常驻） ----------------
+/* ---------------- 首页「备份」提醒（被动一条，纯常驻） ----------------
    【2026-10-07】原为「两级静默」（× 静默 7 天 / 点动作静默到明天 0 点），现改为**纯常驻**：
    条件没满足就一直显示，不给"临时藏起来"的口子。故删除 TIP_MUTE_MS / TIP_MUTE_KEY /
    OP_TIP_MUTE_KEY / msUntilTomorrow / tipMuted / muteTip 整套静默设施；
@@ -155,12 +155,12 @@ function checkBackupTip() {
     var go = tip.querySelector('.tip-go');   // 按钮不带 id：统一按类取（见 bindOneTip 的说明）
     if (r.unconfigured) {
       tip.dataset.go = 'config';
-      if (txt) txt.textContent = '尚未配置云备份';
+      if (txt) txt.textContent = '尚未配置备份';
       if (go) go.textContent = '去配置';
     } else if (r.neverPushed) {
       // 已配置但一次都没备份：自动备份要以「上次备份时间」为基准，不备份一次永远不会启动
       tip.dataset.go = 'push';
-      if (txt) txt.textContent = '云备份尚未备份过';
+      if (txt) txt.textContent = '尚未备份过';
       if (go) go.textContent = '去备份';
     } else if (r.pending) {
       tip.dataset.go = 'push';
@@ -196,7 +196,7 @@ function bindHomeTips() {
       globalThis.__TY_UPDATE__.download(p.latest, p.asset);
     }
   });
-  // ② 云备份：跳过去后滚动到「云同步」卡；未配置 → 高亮「配置」并直接弹出配置，否则高亮「云备份」
+  // ② 备份：跳过去后滚动到「备份与恢复」卡；未配置 → 高亮「配置」并直接弹出配置，否则高亮「备份」
   bindOneTip('homeBackupTip', function () {
     var tipEl = $('homeBackupTip');
     var isCfg = tipEl && tipEl.dataset.go === 'config';
@@ -773,7 +773,7 @@ function setupHome() {
   bindCardPeriodSelects();
   bindAmtTargets();
   bindAmtJump();
-  bindHomeTips();   // 三条首页提醒条的统一点（更新 / 云备份 / 记账员）
+  bindHomeTips();   // 三条首页提醒条的统一点（更新 / 备份 / 记账员）
   // 【2026-10-06】图表 resize：窗口缩放时让首页 ECharts 实例跟随容器尺寸重绘（只绑一次）
   if (!globalThis.__homeChartResizeBound) {
     globalThis.__homeChartResizeBound = true;

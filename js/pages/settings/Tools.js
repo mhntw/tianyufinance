@@ -323,15 +323,34 @@ function listBackups() {
   }).catch(function (e) { showToast('读取备份失败：' + (e && e.message || e), 'error'); });
 }
 
+/* 打开备份文件夹：Rust 备份目录 = <数据根>/backups（见 lib.rs backups_dir）。
+   复用现成的 get_data_dir + open_in_explorer 两个已注册命令，纯前端、无需改后端/重编译。
+   浏览器调试模式无 tauri 时回退为 toast 显示路径（与 file-save-bridge 同一范式）。 */
+async function openBackupFolder() {
+  var root = '';
+  try { root = (window.Storage && window.Storage.getDataDir) ? await window.Storage.getDataDir() : ''; } catch (e) {}
+  var dir = root ? root.replace(/\/+$/, '') + '/backups' : '';
+  var tauri = globalThis.__TAURI__ && globalThis.__TAURI__.core;
+  if (!tauri || !tauri.invoke) {
+    showToast(dir ? ('备份文件夹：' + dir) : '当前环境不支持打开文件夹', 'success', 4000);
+    return;
+  }
+  try {
+    await tauri.invoke('open_in_explorer', { path: dir });
+  } catch (e) {
+    showToast('打开备份文件夹失败：' + ((e && e.message) || e), 'error');
+  }
+}
+
 // 备份列表渲染：默认只显示最近 1 份，避免整片刷屏；点「显示全部」再展开
 function renderBackupRows() {
   var box = $('backupList'); if (!box) return;
   var disk = box._bDisk || [], stats = box._bStats;
   // 折叠时 = 最新一份 + **全部「覆盖前存档」**（后者是撤销上次导入/恢复要用的那条，不能被折叠藏掉）
   var show = pickVisibleBackups(disk, box._bAll);
-  // 面板工具栏只保留「刷新列表」：曾经短暂存在的「从文件恢复…」（外部 .json 覆盖）已按用户要求删除，
-  // 详见本文件下方该处的说明 —— 覆盖当前账本只走本列表里每行的「恢复」。
-  var out = html`<div class="backup-toolbar"><a class="tool-link" id="btnRefreshBk">刷新列表</a><span class="muted">共 ${disk.length} 份备份</span></div>`;
+  // 面板工具栏 = 「刷新列表」+「打开备份文件夹」：曾经短暂存在的「从文件恢复…」（外部 .json 覆盖）
+  // 已按用户要求删除，详见本文件下方该处的说明 —— 覆盖当前账本只走本列表里每行的「恢复」。
+  var out = html`<div class="backup-toolbar"><a class="tool-link" id="btnRefreshBk">刷新列表</a><a class="tool-link" id="btnOpenBkFolder">打开备份文件夹</a><span class="muted">共 ${disk.length} 份备份</span></div>`;
   out = html`${out}${renderBackupHealth(stats, box._bCloud)}`;
   if (disk.length) {
     out = html`${out}<p class="backup-sec-title">备份（自动留存，用于文件意外找回）</p>`;
@@ -509,6 +528,7 @@ async function restoreFromBackup(file) {
 }
 $('backupList').addEventListener('click', async function (e) {
   if (e.target.id === 'btnRefreshBk') { listBackups(); return; }
+  if (e.target.id === 'btnOpenBkFolder') { openBackupFolder(); return; }
   if (e.target.id === 'btnBkToggle') {
     var bb = $('backupList');
     if (bb) { bb._bAll = !bb._bAll; renderBackupRows(); }
@@ -599,9 +619,6 @@ $('btnBkAll').addEventListener('click', function () {
      · 「查看备份 → 恢复」= **全应用唯一**能覆盖当前账本的入口（从应用内快照回滚）。
    外部副本（如导出到 U 盘的 .json）只能**新增**为一本账套；想用它换掉当前账，
    导入成新账套后把旧账套删进回收站即可 —— 两步，但每一步都可逆，比"一个入口既能新增又能覆盖"更难误操作。 */
-// 暴露给 Settings.js 用于初始刷新备份状态
-globalThis.listBackups = listBackups;
-// 暴露覆盖前快照守卫：供其它"整本覆盖"入口复用同一套保护（当前仅本面板使用）
-globalThis.__guardBeforeRestore = guardBeforeRestore;
-
+/* 【2026-12-21 清理】原 globalThis.listBackups / __guardBeforeRestore 两个全局挂载已移除：
+   两者在本文件内直接调用，全仓无外部消费者（Settings.js 也不读），挂载纯属残留。 */
 export { refreshTools };

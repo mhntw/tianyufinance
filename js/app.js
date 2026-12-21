@@ -1200,7 +1200,7 @@
    * 数据源是 QUICK_MENU_ITEMS（6 组 22 页）。renderSideNav 按分组渲染标题（双态 SVG 图标 + 居中大字）：
    *   · 普通组 —— 鼠标移到标题上，在侧栏右侧弹出「单例浮层」列出二级页面（同一时刻只一个，杜绝双层白底重叠）；
    *   · 「结账」组是 direct，点标题直接 goPage 不弹浮层。
-   * 底部「收起导航」把侧栏收窄到 50px 只留图标，状态存 localStorage( tyNavCollapsed )。
+   * 侧栏固定宽度（120px，不做折叠/收起；原底部「收起导航」按钮已于 2026-12-21 整体移除）。
    * 实现见下方 renderSideNav / ensureNavPop / showNavPopover / bindNavPopClick；active 同步在 goPage 调 syncSideNav。
    * ============================================================ */
   /* ---------- 全局：导航分组悬浮预览（「单例 popover」机制） ----------
@@ -1301,7 +1301,7 @@
       // 结账等 direct 分组：直接点击进入页面，无子菜单弹出
       if (group.direct) {
         html += '<div class="nav-group nav-group-direct" data-page="' + group.page + '">';   /* escape-ok: 常量分组（page 为固定页面标识） */
-        html += '<div class="nav-group-title nav-direct-title" tabindex="0" role="button">' + icoHtml + '<span class="nav-text">' + group.group + '</span></div>';   /* escape-ok: icoHtml 由 TY_MENU_ICON 常量路径生成，group 名是常量 */
+        html += '<div class="nav-group-title" tabindex="0" role="button">' + icoHtml + '<span class="nav-text">' + group.group + '</span></div>';   /* escape-ok: icoHtml 由 TY_MENU_ICON 常量路径生成，group 名是常量 */
         html += '</div>';
         return;
       }
@@ -1312,17 +1312,9 @@
       html += '<div class="nav-group-title" tabindex="0" role="button" aria-haspopup="true">' + icoHtml + '<span class="nav-text">' + group.group + '</span></div>';   /* escape-ok: 同上，icoHtml 与分组名均为常量 */
       html += '</div>';
     });
-    // 菜单区包进滚动容器，使底部 .nav-op-wrapper 的 margin-top:auto 在菜单超长时仍吸底。
+    // 菜单区包进滚动容器，菜单超长时在侧栏内滚动，不撑开整页。
     html = '<div class="nav-menu-scroll">' + html + '</div>';
     nav.innerHTML = html;
-    // 侧栏底部操作区（仅保留「收起导航」按钮，暗色模式按钮已删除）
-    var op = document.createElement('div');
-    op.className = 'nav-op-wrapper';
-    op.innerHTML =
-      '<div class="nav-op-btn" id="navCollapseBtn" title="收起导航" tabindex="0" role="button" data-kb-activate>' +
-        '<svg class="nav-op-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="12" x2="3" y2="12"/><polyline points="8,7 3,12 8,17"/></svg>' +
-      '</div>';
-    nav.appendChild(op);
     // hover 绑定：进入标题即把该组数据交给单例浮层渲染显示，离开再延时隐藏。
     nav.querySelectorAll('.nav-group').forEach(function (group, idx) {
       // direct 分组（结账）：点击直接进页面，不弹子菜单
@@ -1343,40 +1335,13 @@
     // 离开整条导航栏才隐藏浮层（浮层自身 hover 时由 ensureNavPop 内的监听接管）
     nav.addEventListener('mouseleave', function () { groupLeaveAll(); });
 
-    // 收起导航：切换 .sidenav.collapsed，侧栏收窄到仅图标宽、隐藏菜单文字，状态持久化。
-    var navEl = nav;
-    var collapseBtn = $('navCollapseBtn');
-    var collapseIco = collapseBtn ? collapseBtn.querySelector('.nav-op-ico') : null;
-    function applyNavCollapsed(collapsed) {
-      var root = document.documentElement;
-      if (collapsed) {
-        navEl.classList.add('collapsed');
-        root.style.setProperty('--nav-w-active', '50px');
-        if (collapseIco) collapseIco.style.transform = 'rotate(180deg)';
-        if (collapseBtn) collapseBtn.title = '展开导航';
-      } else {
-        navEl.classList.remove('collapsed');
-        root.style.setProperty('--nav-w-active', '120px');
-        if (collapseIco) collapseIco.style.transform = '';
-        if (collapseBtn) collapseBtn.title = '收起导航';
-      }
-      try { localStorage.setItem('tyNavCollapsed', collapsed ? '1' : '0'); } catch (e) {}
-    }
-    // 初始恢复上次状态
-    var savedCollapsed = '0';
-    try { savedCollapsed = localStorage.getItem('tyNavCollapsed') || '0'; } catch (e) {}
-    applyNavCollapsed(savedCollapsed === '1');
-    if (collapseBtn) {
-      collapseBtn.addEventListener('click', function () {
-        applyNavCollapsed(!navEl.classList.contains('collapsed'));
-      });
-    }
-
     // 删除暗色模式功能（曾由 kdThemeDark 切换 <html>.ty-theme-dark）：
     // 已移除主题按钮与 applyTheme 逻辑；此处清理历史可能残留的 localStorage 键，
     // 并确保 <html> 不残留暗色类（防止旧数据导致侧栏深色样式残留在新界面）。
+    // 同时清理已移除的侧栏折叠偏好键 tyNavCollapsed。
     try {
       localStorage.removeItem('kdThemeDark');
+      localStorage.removeItem('tyNavCollapsed');
       document.documentElement.classList.remove('ty-theme-dark');
     } catch (e) {}
   }

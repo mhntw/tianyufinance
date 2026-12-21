@@ -1,8 +1,8 @@
-// CloudSync.js —— 云同步（WebDAV，手动触发）
+// CloudSync.js —— 备份与恢复（WebDAV，手动触发）
 // 设计边界（与后端 sync.rs 一致，改动前先读）：
-// 1. 软件永不在后台联网：只有用户点「云备份 / 云同步」才发起请求；
+// 1. 软件永不在后台联网：只有用户点「备份到云端 / 从云端恢复」才发起请求；
 // 2. 同步只做「补齐与覆盖」，永不删除；
-// 3. 取回（云同步）前后端已自动给本机被覆盖的账套留备份，可在「查看备份」回滚；
+// 3. 取回（恢复）前后端已自动给本机被覆盖的账套留备份，可在「查看备份」回滚；
 // 4. 对端存在更更新的账套时先给一次确认，不静默覆盖。
 
 // 引导块（H / $ / S / showToast）已收口到 common/helpers.js；refreshAll 是本页专属（仍从桥接取）。
@@ -44,7 +44,7 @@ async function refreshCloudSync() {
   lastCfg = c && c.url ? c : null; // 供 openConfig 同步判断，见该函数注释
   var ok = !!(c && c.url);
   /* 判空必须（2026-10-04）：本函数是 async，若这两个元素缺失（dist 未重建 / DOM 改版），
-     这里 `null.style` 会抛错 → 返回被拒 → 调用点没接就是未处理拒绝，且云同步卡片整块渲染不出来。 */
+     这里 `null.style` 会抛错 → 返回被拒 → 调用点没接就是未处理拒绝，且备份与恢复卡片整块渲染不出来。 */
   var unsetEl = $('csUnset'), setEl = $('csSet');
   if (unsetEl) unsetEl.style.display = ok ? 'none' : '';
   if (setEl) setEl.style.display = ok ? '' : 'none';
@@ -54,12 +54,12 @@ async function refreshCloudSync() {
   var el = $('csLast');
   if (el) {
     if (last) {
-      el.textContent = fmtTime(last.t) + ' · ' + (last.dir === 'push' ? '云备份' : '云同步') + (last.n ? '（' + last.n + ' 本）' : '');
+      el.textContent = fmtTime(last.t) + ' · ' + (last.dir === 'push' ? '备份' : '恢复') + (last.n ? '（' + last.n + ' 本）' : '');
     } else if (c.lastPush) {
       // localStorage 会随 WebView 缓存一起丢（换机/清缓存），后端 lastPush 才是真相源
-      el.textContent = fmtTime(c.lastPush) + ' · 云备份';
+      el.textContent = fmtTime(c.lastPush) + ' · 备份';
     } else {
-      el.textContent = '尚未同步过';
+      el.textContent = '尚未备份或恢复过';
     }
   }
 }
@@ -123,7 +123,7 @@ function busy(on, btn, txt) {
   var t = btn || null;
   if (on && t) {
     t.dataset.txt = t.textContent;
-    t.textContent = txt || '同步中…';
+    t.textContent = txt || '恢复中…';
   } else if (t && t.dataset.txt) {
     t.textContent = t.dataset.txt;
   }
@@ -144,13 +144,13 @@ async function doPush(force) {
       var ok = await H.confirmAsync(
         '云端有 ' + n + ' 本账套比本机新：\n\n' +
         r.conflicts.map(function (x) { return '· ' + x; }).join('\n') +
-        '\n\n继续会用本机覆盖它们（建议先点「云同步」取回）。\n确认继续备份？',
-        { title: '云备份' }
+        '\n\n继续会用本机覆盖它们（建议先点「从云端恢复」取回）。\n确认继续备份？',
+        { title: '备份' }
       );
       if (!ok) return;
       return doPush(true);
     }
-    try { S.addLog('云备份', '备份 ' + (r.pushed || 0) + ' 本账套到云端', '云同步'); } catch (e) {}
+    try { S.addLog('备份', '备份 ' + (r.pushed || 0) + ' 本账套到云端', '备份与恢复'); } catch (e) {}
     writeLast('push', r.pushed || 0);
     refreshCloudSync();
     showToast('已备份 ' + (r.pushed || 0) + ' 本账套到云端', 'success');
@@ -159,10 +159,24 @@ async function doPush(force) {
   }
 }
 
-async function doPull(force) {
+async function doPull(force, opts) {
+  opts = opts || {};
+  /* 从云端恢复是全应用覆盖性最强的操作（一次覆盖全部账套），而后端 sync_pull 在
+     「无冲突」时 force=false 也会直接覆盖（sync.rs:732 只在有冲突时拦），前端原先
+     只在冲突分支弹确认 → 无冲突时静默覆盖、误点无拦截。故入口先弹一次「数据可能丢失」
+     确认；用户取消则根本不调 syncPull。opts.skipEntry 用于冲突确认后的 force 重调，
+     避免重复弹（否则有冲突会弹 3 次）。 */
+  if (!opts.skipEntry) {
+    var okEntry = await H.confirmAsync(
+      '云端账套会覆盖本机，本机账套数据可能丢失！\n\n' +
+      '确认继续从云端恢复？',
+      { title: '从云端恢复' }
+    );
+    if (!okEntry) return;
+  }
   var btn = $('btnCsPull');
-  busy(true, btn, '同步中…');
-  try {   // try/finally 的理由同 doPush（否则按钮永久停在"同步中…"）
+  busy(true, btn, '恢复中…');
+  try {   // try/finally 的理由同 doPush（否则按钮永久停在"恢复中…"）
     var r = await window.Storage.syncPull(force);
     if (r.error) return showToast(r.error, 'error');
     if ((r.conflicts || []).length && !force) {
@@ -170,19 +184,19 @@ async function doPull(force) {
       var ok2 = await H.confirmAsync(
         '本机有 ' + n + ' 本账套比云端新：\n\n' +
         r.conflicts.map(function (x) { return '· ' + x; }).join('\n') +
-        '\n\n取回会用云端覆盖它们（覆盖前会自动留本机备份，可在「查看备份」回滚）。\n确认继续？',
-        { title: '云同步' }
+        '\n\n云端账套会覆盖本机，本机账套数据可能丢失！\n确认继续？',
+        { title: '恢复' }
       );
       if (!ok2) return;
-      return doPull(true);
+      return doPull(true, { skipEntry: true });
     }
-    if (!r.pulled) return showToast('云端暂无账套可同步', 'warn');
-    try { S.addLog('云同步', '从云端取回 ' + r.pulled + ' 本账套（新增 ' + (r.added || 0) + ' 本）', '云同步'); } catch (e) {}
+    if (!r.pulled) return showToast('云端暂无账套可恢复', 'warn');
+    try { S.addLog('恢复', '从云端取回 ' + r.pulled + ' 本账套（新增 ' + (r.added || 0) + ' 本）', '备份与恢复'); } catch (e) {}
     writeLast('pull', r.pulled || 0);
     refreshCloudSync();
     refreshAll();
     if (globalThis.__renderTools) setTimeout(globalThis.__renderTools, 300);
-    showToast('已同步 ' + r.pulled + ' 本账套（新增 ' + (r.added || 0) + ' 本）', 'success');
+    showToast('已恢复 ' + r.pulled + ' 本账套（新增 ' + (r.added || 0) + ' 本）', 'success');
   } finally {
     busy(false, btn);
   }
@@ -201,8 +215,8 @@ function bindCloudSync() {
 
   if (bClr) bClr.addEventListener('click', async function () {
     var ok = await H.confirmAsync(
-      '清空后本机不再保留云端地址与账号，再次同步需重新填写。\n云端已备份的账套不会删除。\n确认清空？',
-      { title: '清空云同步设置' }
+      '清空后本机不再保留云端地址与账号，再次备份/恢复需重新填写。\n云端已备份的账套不会删除。\n确认清空？',
+      { title: '清空备份与恢复设置' }
     );
     if (!ok) return;
     var r = await window.Storage.syncClearConfig();
@@ -211,7 +225,7 @@ function bindCloudSync() {
     // 本机记录也一并清掉：否则重新配置后卡片会显示一条并不存在的「上次操作」
     try { localStorage.removeItem(LAST_KEY); } catch (e) {}
     if (H.closeModal) H.closeModal('cloudSyncModal');
-    showToast('已清空云同步设置', 'success');
+    showToast('已清空备份与恢复设置', 'success');
     refreshCloudSync();
   });
 
@@ -238,7 +252,7 @@ function bindCloudSync() {
     var r = await window.Storage.syncSetConfig(v.url, v.user, v.pass, v.dir);
     if (r && r.ok === false) return showToast(r.error || '保存失败', 'error');
     if (H.closeModal) H.closeModal('cloudSyncModal');
-    showToast('云同步已配置', 'success');
+    showToast('备份与恢复已配置', 'success');
     refreshCloudSync();
   });
 
@@ -249,10 +263,10 @@ function bindCloudSync() {
   /* .catch 必须挂（2026-10-04）：doPush/doPull 是 async，拒绝若没人接会冒到全局兜底弹
      「系统异常」—— 既看不懂，也盖住了真正的错误文案。（按钮复位由函数内 try/finally 保证。） */
   bPush.addEventListener('click', function () {
-    doPush(false).catch(function (e) { showToast('云备份失败：' + (e && e.message || e), 'error'); });
+    doPush(false).catch(function (e) { showToast('备份失败：' + (e && e.message || e), 'error'); });
   });
   bPull.addEventListener('click', function () {
-    doPull(false).catch(function (e) { showToast('云同步失败：' + (e && e.message || e), 'error'); });
+    doPull(false).catch(function (e) { showToast('恢复失败：' + (e && e.message || e), 'error'); });
   });
 
   globalThis.__csBound = true;

@@ -35,9 +35,8 @@ const WRITABLE = {
      前者是「钉住常用页」的勾选结果（弹窗与标签栏固定区一并下线），后者是命令面板的
      「最近访问」列表（js/command-palette.js 已删）。两者在 js/ 下都已无 getItem/setItem
      主体，白名单里留着等于给不存在的写入方发许可证。 */
-  /* 【2026-11-01 恢复】'tyNavCollapsed'：侧边导航折叠状态（0/1）。侧栏原样恢复后，
-     「收起导航」按钮又会读写此键（见 app.js renderSideNav 的 applyNavCollapsed），故收回白名单。 */
-  'tyNavCollapsed': '侧边导航折叠状态（本机 UI 偏好：0/1，侧栏收起为仅图标宽 50px）',
+  /* 【2026-12-21 删除】'tyNavCollapsed'：侧边导航折叠状态。侧栏「收起导航」按钮已整体移除，
+    该键仅在 renderSideNav 里清理历史残留，不再读写为偏好，白名单同步移除。 */
   'cloud_sync_last': '上次云同步时间/目录/条数（本机路径）',
   'ty_update_check': '更新检查缓存（本机）',
   'ty_update_notified': '更新提示已读标记（本机）'

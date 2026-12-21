@@ -30,7 +30,7 @@
         </div>
 
         <div class="topbar-center">
-          <div class="right-menu" id="topRightMenu">
+          <div class="right-menu">
             <!-- 当前账期（JinBooks 右侧第一块：文字期别） -->
             <div class="right-menu-item acct-period-block">
               <span class="acct-label">当前账期：</span>
@@ -96,7 +96,7 @@
 
         <!-- 首页提醒条：三条共用 .home-tip 外观（琥珀点 + 文案 + 蓝色动作 + ×）。
              显示顺序 = 下面的 DOM 顺序，按"该先处理哪个"排：更新（一次性，错过就没了）
-             → 云备份（数据安全）→ 记账员（配置项，能一次填完）。
+             → 备份（数据安全）→ 记账员（配置项，能一次填完）。
              交互与静默规则统一在 Home.js 的 bindOneTip / checkXxxTip，勿在此写行内事件；
              按钮一律用 .tip-go / .tip-close 选择器、**不带 id**（id 只留给需要被 JS 直接寻址的容器）。 -->
 
@@ -111,7 +111,7 @@
           
         </div>
 
-        <!-- 云备份提醒：距上次备份≥7天且期间有改动才显示；可忽略（× 静默 7 天） -->
+        <!-- 备份提醒：距上次备份≥7天且期间有改动才显示；可忽略（× 静默 7 天） -->
         <div id="homeBackupTip" class="home-tip" style="display:none">
           <span id="homeBackupTipTxt"></span>
           <button type="button" class="tip-go">去备份</button>
@@ -374,7 +374,7 @@
       <!-- 从模板生成凭证（常用业务结构，按账套保存；只存科目/摘要/方向，金额留空待填） -->
       <div class="modal" id="vchTplModal">
         <div class="modal-box">
-          <div class="modal-title">从模板生成凭证<button class="modal-x" data-modal-close="1" id="btnVchTplClose">×</button></div>
+          <div class="modal-title">从模板生成凭证<button class="modal-x" data-modal-close="1">×</button></div>
           <div class="modal-body vch-tpl-body">
             <div class="vch-tpl-top">
               <div class="vch-tpl-searchbox">
@@ -414,7 +414,7 @@
       <!-- 凭证回收站（软删除还原入口）-->
       <div class="modal" id="recycleBinModal">
         <div class="modal-box modal-wide">
-          <div class="modal-title">凭证回收站 · 已删除凭证<button class="modal-x" data-modal-close="1" id="recycleBinClose">×</button></div>
+          <div class="modal-title">凭证回收站 · 已删除凭证<button class="modal-x" data-modal-close="1">×</button></div>
           <div class="modal-body">
             <div class="table-box">
               <table class="recycle-table">
@@ -441,7 +441,7 @@
 
       <div class="modal" id="operatorModal">
         <div class="modal-box operator-box modal-compact">
-          <div class="modal-title">记账员设置<button class="modal-x" data-modal-close="1" id="btnOpX">×</button></div>
+          <div class="modal-title">记账员设置<button class="modal-x" data-modal-close="1">×</button></div>
           <div class="modal-body">
             <div class="operator-guide">请填写你的真实姓名</div>
             <div class="form-row"><label>姓名</label><input id="opNameInput" class="inp" placeholder="如：张伟、李娜" maxlength="20"></div>
@@ -483,7 +483,7 @@
             <div data-period="q" data-default="currentPeriod" data-range="true" data-on-change="__renderQuery"></div>
             <div class="ykj-filter-item-box">
               <div class="ykj-filter-item-box-content">
-                <div class="ty-subject-range" id="qCodeWrap">
+                <div class="ty-subject-range">
                   <span class="ty-subject-label">科目</span>
                   <input type="text" id="qCode" placeholder="全部科目" autocomplete="off" title="选择单个科目">
                 </div>
@@ -518,7 +518,7 @@
       <section class="page" id="page-general-ledger">
         <div class="page-actions">
             <div data-period="gl" data-default="currentPeriod" data-on-change="__renderGl"></div>
-            <div class="ty-subject-range" id="glCodeWrap">
+            <div class="ty-subject-range">
               <span class="ty-subject-label">科目</span>
               <input type="text" id="glCode" placeholder="全部科目" autocomplete="off" title="选择单个科目">
             </div>
@@ -564,7 +564,7 @@
         <div class="page-actions">
             <div class="ykj-filter-item-box">
               <div class="ykj-filter-item-box-content">
-                <div class="ty-subject-range" id="mlCodeWrap">
+                <div class="ty-subject-range">
                   <span class="ty-subject-label">科目</span>
                   <input type="text" id="mlCode" placeholder="请选择非明细科目" title="多栏账需选择有下级科目的科目">
                 </div>
@@ -619,7 +619,7 @@
         </div>
         <div id="bsWip" class="bs-wip" style="display:none"></div>
         <div class="scroll-area">
-        <table class="grid bs-grid rpt-grid" id="bsGrid">
+        <table class="grid bs-grid rpt-grid">
           <thead><tr class="grid-title" id="bsTitleRow"></tr>
             <tr>
             <th class="col-name col-fill">资产</th><th class="col-no">行次</th><th class="col-amt">期末余额</th><th class="col-amt">年初余额</th>
@@ -638,7 +638,7 @@
         </div>
         <div class="scroll-area">
         <div class="rpt-wrap">
-          <table class="grid rpt-grid" id="plGrid">
+          <table class="grid rpt-grid">
             <thead><tr class="grid-title" id="plTitleRow"></tr>
             <tr><th class="col-name col-fill">项目</th><th class="col-no">行次</th><th class="col-amt">本月金额</th><th class="col-amt">本年累计金额</th></tr></thead>
             <tbody id="plBody"></tbody>
@@ -655,7 +655,7 @@
         </div>
         <div class="scroll-area">
         <div class="rpt-wrap">
-          <table class="grid rpt-grid" id="cfGrid">
+          <table class="grid rpt-grid">
             <thead><tr class="grid-title" id="cfTitleRow"></tr>
             <tr><th class="col-name col-fill">项目</th><th class="col-no">行次</th><th class="col-amt">本月金额</th><th class="col-amt">本年累计金额</th></tr></thead>
             <tbody id="cfBody"></tbody>
@@ -672,7 +672,7 @@
         </div>
         <div class="scroll-area">
         <div class="rpt-wrap">
-          <table class="grid rpt-grid" id="txGrid">
+          <table class="grid rpt-grid">
             <thead><tr class="grid-title" id="txTitleRow"></tr>
             <tr><th class="col-name col-fill">项目</th><th class="col-no">行次</th><th class="col-amt">本月数</th><th class="col-amt">本年累计数</th></tr></thead>
             <tbody id="txBody"></tbody>
@@ -782,9 +782,9 @@
             <button class="btn" id="btnDasExport">导出</button>
         </div>
         <div class="scroll-area">
-        <table class="grid" id="dasGrid">
+        <table class="grid">
           <thead><tr class="grid-title" id="dasTitleRow"></tr>
-            <tr><th class="col-fill" id="dasGroupTh">部门</th><th class="ta-r">原值</th><th class="ta-r">期初累计折旧</th><th class="ta-r" id="dasMonthTh">本月折旧</th><th class="ta-r">本年折旧额</th><th class="ta-r">期末累计折旧</th><th class="ta-r">期末减值准备</th><th class="ta-r">期末净值</th></tr></thead>
+            <tr><th class="col-fill">部门</th><th class="ta-r">原值</th><th class="ta-r">期初累计折旧</th><th class="ta-r" id="dasMonthTh">本月折旧</th><th class="ta-r">本年折旧额</th><th class="ta-r">期末累计折旧</th><th class="ta-r">期末减值准备</th><th class="ta-r">期末净值</th></tr></thead>
           <tbody id="dasBody"></tbody>
           <tfoot id="dasFoot"></tfoot>
         </table>
@@ -799,7 +799,7 @@
             <button class="btn" id="btnDadExport">导出</button>
         </div>
         <div class="scroll-area">
-        <table class="grid" id="dadGrid">
+        <table class="grid">
 
           <thead><tr class="grid-title" id="dadTitleRow"></tr>
           <tr><th class="col-fill">部门</th><th>资产编码</th><th class="col-fill">资产名称</th><th class="ta-r">原值</th><th class="ta-r">期初累计折旧</th><th class="ta-r" id="dadMonthTh">本月折旧</th><th class="ta-r">本年折旧额</th><th class="ta-r">期末累计折旧</th><th class="ta-r">期末减值准备</th><th class="ta-r">期末净值</th></tr></thead>
@@ -881,7 +881,7 @@
 
       <div class="modal" id="settleTmplModal">
         <div class="modal-box settle-tmpl-box">
-          <div class="modal-title">结账凭证模板设置<button class="modal-x" data-modal-close="1" id="btnSettleTmplClose">×</button></div>
+          <div class="modal-title">结账凭证模板设置<button class="modal-x" data-modal-close="1">×</button></div>
           <div class="settle-tmpl-body">
 
             <div class="settle-tmpl-sider">
@@ -963,7 +963,7 @@
                 <!-- 预置摊销/自定义模板：分录表格（系统模板隐藏） -->
                 <div id="settleTmplCustomExtra" style="display:none">
                   <div class="settle-tmpl-grid">
-                    <table class="grid settle-tmpl-table" id="settleTmplTable">
+                    <table class="grid settle-tmpl-table">
                       <thead>
                         <tr>
                           <th class="col-op">操作</th>
@@ -990,7 +990,7 @@
             </div>
             <div class="modal" id="settleCheckModal">
             <div class="modal-box settle-check-box">
-            <div class="modal-title">结账检查项设置<button class="modal-x" data-modal-close="1" id="btnSettleCheckClose">×</button></div>
+            <div class="modal-title">结账检查项设置<button class="modal-x" data-modal-close="1">×</button></div>
             <div class="settle-check-modal-body" id="settleCheckBody"></div>
             <div class="modal-actions">
             <button class="btn" id="btnSettleCheckCancel">关闭</button>
@@ -1031,7 +1031,7 @@
           </table>
         </div>
         </div>
-        <div class="grid-foot" id="subjFoot"><span id="subjScopeTip"></span>共 <b id="subjTotalCount">0</b> 条</div>
+        <div class="grid-foot"><span id="subjScopeTip"></span>共 <b id="subjTotalCount">0</b> 条</div>
       </section>
 
       <section class="page" id="page-opening" data-unsaved-scope="opening">
@@ -1070,7 +1070,7 @@
                     <div class="ed-subj-tags" id="edSubjectTags">
                       <span class="ed-subj-placeholder" id="edSubjectPlaceholder">全部损益科目</span>
                     </div>
-                    <div class="ed-subj-countbox" id="edSubjectCountbox">共<span id="edSubjectCount">0</span>项</div>
+                    <div class="ed-subj-countbox">共<span id="edSubjectCount">0</span>项</div>
                     <span class="ed-subj-caret"></span>
                   </div>
                   <div class="ed-subj-pop" id="edSubjectPop" hidden></div>
@@ -1118,7 +1118,7 @@
             </div>
           </div>
           <div class="cf-open-wrap scroll-area">
-            <table class="grid std-table ag-theme-alpine" id="cfOpenTable">
+            <table class="grid std-table ag-theme-alpine">
               <thead>
                 <tr>
                   <th class="col-fill">项目</th>
@@ -1137,7 +1137,7 @@
         <!-- 本页原有的蓝色提示条与卡片标题「科目 → 现金流量主表项目映射」均已删除：
              两者内容都与表头「贷方发生额（现金流入）/借方发生额（现金流出）」重复，且页签已表明页面用途。 -->
         <div class="card scroll-area">
-          <table class="grid std-table" id="cfMapTable">
+          <table class="grid std-table">
             <thead>
               <tr>
                 <th>科目编码</th>
@@ -1197,7 +1197,7 @@
             <div id="trashPanel" class="backup-list" style="display:none"></div>
           </div>
           <div class="grid-wrap">
-            <table class="grid std-table" id="bookGrid">
+            <table class="grid std-table">
               <thead><tr><th class="col-fill">账套名称</th><th>启用期间</th><th>凭证数</th><th>状态</th><th>操作</th></tr></thead>
               <tbody id="bookBody"></tbody>
             </table>
@@ -1245,7 +1245,7 @@
         </div>
 <div class="settings-pane">
           <div class="set-group-title">基础设置</div>
-        <div class="card" id="cardSysInfo">
+        <div class="card">
           <div class="card-head"><span>基本信息</span></div>
           <div class="set-row">
             <label>公司名称</label>
@@ -1301,9 +1301,9 @@
 <div class="settings-pane">
           <div class="set-group-title">安全与同步</div>
         <div class="card" id="cardCloudSync">
-          <div class="card-head"><span>云同步</span></div>
+          <div class="card-head"><span>备份与恢复</span></div>
           <div id="csUnset">
-            <p class="set-hint cs-unset-hint">用 WebDAV（坚果云等）在两台电脑间手动同步账套：一台点「云备份」，另一台点「云同步」。软件不在后台联网，也不会自动同步。</p>
+            <p class="set-hint cs-unset-hint">用 WebDAV（坚果云等）在两台电脑间手动备份/恢复账套：一台点「备份到云端」，另一台点「从云端恢复」。软件不在后台联网，也不会自动同步。</p>
             <div class="page-actions"><button class="btn-link" id="btnCsConfig">配置</button></div>
           </div>
           <div id="csSet" style="display:none">
@@ -1318,15 +1318,16 @@
               <label>历史</label>
               <div class="set-value">
                 <span id="csLast"></span>
-                <button class="btn-link" id="btnCsPush">云备份</button>
-                <button class="btn-link" id="btnCsPull">云同步</button>
+                <button class="btn-link" id="btnCsPush">备份到云端</button>
+                <button class="btn-link" id="btnCsPull">从云端恢复</button>
               </div>
             </div>
-            <p class="set-hint cs-footnote">云备份：本机 → 云端；云同步：云端 → 本机（覆盖前自动留本机备份，可在「查看备份」中回滚）。换机前请先在旧电脑点「云备份」。</p>
+            <p class="set-hint cs-footnote">备份到云端：本机 → 云端；换机前请先在旧电脑点「备份到云端」。</p>
+            <p class="set-hint cs-footnote">从云端恢复：云端 → 本机。云端账套会覆盖本机，本机账套数据可能丢失！</p>
           </div>
         </div>
 
-        <div class="card span-2" id="cardSecurity">
+        <div class="card span-2">
           <div class="card-head"><span>安全设置（自动锁屏）</span></div>
 
           <div class="set-row">
@@ -1356,7 +1357,7 @@
         </div>
 <div class="settings-pane">
           <div class="set-group-title">关于</div>
-        <div class="card" id="cardAbout">
+        <div class="card">
           <div class="about-box">
             <div class="about-line">
               <span class="about-label">产品</span>
@@ -1386,7 +1387,7 @@
 
       <!-- 操作日志（独立页）：当前账套日志（审计明细）+ 跨账套操作日志（全局 changelog） -->
       <section class="page" id="page-operation-logs">
-        <div class="card" id="cardSysLog">
+        <div class="card">
           <div class="card-head"><span>操作日志（当前账套）</span></div>
 
           <div class="card-filter">
@@ -1406,7 +1407,7 @@
             </div>
           </div>
           <div class="grid-wrap">
-            <table class="grid std-table" id="logTable">
+            <table class="grid std-table">
               <thead><tr>
                 <th>操作时间</th>
                 <th>操作人</th>
@@ -1433,7 +1434,7 @@
 
         <!-- 跨账套：全局 changelog.json。与上方「操作日志（当前账套）」互补——后者随账套走含审计明细；
              本卡不受账套覆盖/删除影响，可作历史对账。 -->
-        <div class="card" id="cardSysEvents">
+        <div class="card">
           <div class="card-head"><span>操作日志（跨账套）</span></div>
           <div class="sys-events-bar">
             <button class="btn btn-sm" id="btnSysEventsRefresh">刷新</button>
@@ -1441,7 +1442,7 @@
           </div>
           <p class="muted sys-events-desc">记录全部账套的操作日志与生命周期事件（新建/删除/导入/还原账套等），读取全局 changelog.json、保留最近 1000 条。即使某账套被覆盖恢复或删除，本卡记录也不受影响，可作历史对账；审计明细（改前/改后、反结账原因）请在左侧「操作日志（当前账套）」查看。</p>
           <div class="grid-wrap">
-            <table class="grid std-table" id="sysEventsTable">
+            <table class="grid std-table">
               <thead><tr>
                 <th>操作时间</th>
                 <th>操作人</th>
@@ -1510,7 +1511,7 @@
 
   <div class="modal" id="cloudSyncModal">
     <div class="modal-box">
-      <div class="modal-title">云同步设置<button class="modal-x" data-modal-close="1">×</button></div>
+      <div class="modal-title">备份与恢复设置<button class="modal-x" data-modal-close="1">×</button></div>
       <div class="form-row">
         <label>服务器地址</label><input id="csUrl" class="inp" placeholder="https://dav.jianguoyun.com/dav/">
       </div>
@@ -1561,6 +1562,7 @@
       <div class="modal-title">固定资产卡片<button class="modal-x" data-modal-close="1">×</button></div>
       <div class="form-grid">
         <div class="form-section-title">基本信息</div>
+        <div class="form-row form-row-full"><span class="form-hint" id="assetEditHint"></span></div>
         <div class="form-row"><label>资产编码</label><input id="aCode" class="inp" placeholder="留空自动生成"></div>
         <div class="form-row"><label class="req">资产名称</label><input id="aName" class="inp"></div>
         <div class="form-row"><label class="req">固定资产科目</label><input id="aFaAcct" class="inp-sel" placeholder="输入编码或名称" autocomplete="off"></div>
