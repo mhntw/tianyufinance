@@ -84,6 +84,23 @@ ck(/id="aSalvageHint"/.test(HTML) && /id="aAccumHint"/.test(HTML) && /id="aMonth
   'B7 三个辅助提示位已就位');
 ck(/\.form-hint/.test(CSS), 'B8 .form-hint 样式已定义');
 ck(/\.form-hint:empty/.test(CSS), 'B9 空提示自动隐藏（不占位）');
+/* B10~B12：2026-12-21 已计提卡片轻量编辑（仅资料字段可改） */
+const lockedBlock = (ASSET.match(/var lockedIds = \[[\s\S]*?\];/) || [''])[0];
+ck(/id="assetEditHint"/.test(HTML), 'B10 卡片弹窗有轻量编辑提示位');
+ck(!/'aQty'/.test(lockedBlock) && /'aCleanAcct'/.test(lockedBlock) && /'aPurchaseAcct'/.test(lockedBlock) && /'aImpairAcct'/.test(lockedBlock),
+  'B11 数量解锁、清理/购入/减值科目锁定');
+ck(/assetEditHint/.test(ASSET) && /修改不会影响已生成凭证、总账余额和折旧金额/.test(ASSET),
+  'B12 已计提卡片提示明确「资料编辑不影响账务」');
+/* B13~B16：2026-12-21 固定资产卡片弹窗宽度/自适应/窄屏单栏 */
+const assetModalCss = (CSS.match(/#assetModal \.modal-box\.modal-wide\s*\{[^}]*\}/) || [''])[0];
+ck(/width:\s*920px/.test(assetModalCss), 'B13 固定资产弹窗加宽到 920px');
+const assetInpCss = (CSS.match(/#assetModal \.form-row \.inp,\s*#assetModal \.form-row \.inp-sel\s*\{[^}]*\}/) || [''])[0];
+ck(/flex:\s*1 1 120px/.test(assetInpCss) && /max-width:\s*none/.test(assetInpCss),
+  'B14 输入框自适应填满剩余宽度（不再固定 120px）');
+ck(/#assetModal \.form-row \.form-hint\s*\{[^}]*white-space:\s*normal/.test(CSS),
+  'B15 辅助提示允许换行，不再挤压输入框');
+ck(/@media \(max-width: 760px\)[\s\S]{0,180}#assetModal \.form-grid[\s\S]{0,80}grid-template-columns:\s*minmax\(0, 1fr\)/.test(CSS),
+  'B16 窄窗口自动改单栏');
 
 console.log('\n=== C. 校验与提示静态契约 ===');
 ck(!/status: \$\('aStatus'\)\.value/.test(ASSET) && !/cleanPeriod: \$\('aCleanPeriod'\)\.value/.test(ASSET),
@@ -97,6 +114,9 @@ ck(/=== '1606'/.test(ASSET), 'C6 新增时资产清理科目默认带出 1606');
 ck(/function _anchorMonth/.test(ASSET) && /function _updateHints/.test(ASSET), 'C7 锚点推导与提示函数已就位');
 ck(/'aAcq', 'aPeriodUsed'/.test(ASSET), 'C8 锚点相关字段变动会刷新时点提示');
 ck(/_editingDeprMonth \|\| _anchorMonth\(\)/.test(ASSET), 'C9 编辑已计提卡片时优先用卡片自带锚点月');
+ck(/\$\('aCleanAcct'\)\.disabled/.test(ASSET) && /\$\('aPurchaseAcct'\)\.disabled/.test(ASSET)
+  && !/if \(!fa\.cleanAcct\)/.test(ASSET) && !/if \(!fa\.purchaseAcct\)/.test(ASSET),
+  'C10 已锁定的科目跳过必填，避免老账套空值卡住资料编辑');
 
 console.log('\n=== D. 资产类别档案下线后的契约（2026-10-27）===');
 ck(!/id="aCategory"/.test(HTML) && !/id="assetCatList"/.test(HTML),

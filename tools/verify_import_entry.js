@@ -401,6 +401,22 @@ global.KisImport.parse(new ArrayBuffer(8), 'probe.ais').then(function (r) {
   check(global.util.money(stored.entries[0].dr) === '2,051.66',
     '显示层仍为 2 位（4 位精度只落在内部整数域）：' + global.util.money(stored.entries[0].dr));
   check(S.state.schemaVersion === 6, '导入账套落盘版本号为 6');
+}).then(function () {
+  /* 【2026-12-21】导入校验必须覆盖「迁移会遍历的嵌套字段」：原实现只守 meta.yearBoundaries 顶层数组，
+     samples:{} 能通过检查却在 migrateAmountsToV6 里 .forEach 抛错（导入中止、报错还笼统）。
+     cashFlowOpening 是懒初始化字段，同样在迁移里被遍历，非对象会让现金流程页面崩溃。 */
+  var sentinel = { marker: '原账套保持不变', logs: [] };
+  S.state = sentinel;
+  var badYb = { subjects: [], vouchers: [], meta: { yearBoundaries: [{ samples: {} }] } };
+  var badCf = { subjects: [], vouchers: [], cashFlowOpening: 'abc' };
+  return S.importExternalBook('T_BAD_YB', badYb).then(function (r) {
+    check(r === false && S.state.marker === '原账套保持不变',
+      '畸形跨年报告（samples 非数组）被拒，当前账套零副作用');
+    return S.importExternalBook('T_BAD_CF', badCf);
+  }).then(function (r) {
+    check(r === false && S.state.marker === '原账套保持不变',
+      '畸形现金流量初始余额（非对象）被拒，当前账套零副作用');
+  });
 }).catch(function (e) {
   check(false, '导入精度用例应能跑完（不抛异常）', String((e && e.message) || e));
 }).then(function () {

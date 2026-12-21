@@ -23,11 +23,13 @@ const books = {};            // 账套内容（id → json 字符串）
 const trash = [];            // 回收站：删除 = 移入，保留期内可还原
 let exportLog = [];
 let snapLog = [];            // 迁移前强制快照记录（v5→v6 升级链路，记录 {id, ver}）
+let saveBookWrites = [];     // 主账本写入计数（新建/恢复收敛写盘的回归断言）
+let backupWrites = [];       // 自动备份计数（收敛写盘不能把备份一起省掉）
 let ceBanner = null;         // 红条横幅文案（app.js 的 window.__onPersistError 实现，这里只记录）
 let metaStore = { last_book: null, disabled: {} };
 
 Storage.init = () => { global.__refreshAll = () => {}; return Promise.resolve({ ok: true }); };
-Storage.saveBook = (id, json) => { books[id] = json; return Promise.resolve({ ok: true }); };
+Storage.saveBook = (id, json) => { books[id] = json; saveBookWrites.push(id); return Promise.resolve({ ok: true }); };
 Storage.loadBook = (id) => Promise.resolve(books[id] || null);
 // store.removeBook 优先走 trashBook（移入回收站），只有旧引擎才退回 deleteBook
 Storage.trashBook = (id) => {
@@ -47,7 +49,7 @@ Storage.exportBook = (id, json) => {
   exportLog.push(fname);
   return Promise.resolve({ ok: true, filename: fname });
 };
-Storage.saveBackup = () => Promise.resolve({ ok: true });
+Storage.saveBackup = (id) => { backupWrites.push(id); return Promise.resolve({ ok: true }); };
 Storage.listBackups = () => Promise.resolve([]);
 Storage.loadBackup = () => Promise.resolve(null);
 // 迁移前强制快照：默认成功并留痕（②③ 两节会按需换成"失败"mock）。
@@ -86,9 +88,12 @@ const wait = ms => new Promise(r=>setTimeout(r,ms));
     '升级结果已回写磁盘（盘上也是 v6，下次启动不再重复迁移）');
 
   console.log('\n=== 新建账套（应立即落盘 + 刷新列表） ===');
+  saveBookWrites = []; backupWrites = [];
   const newId = S.newBook('测试新建账套');
   assert(/^B\d+$/.test(newId), 'newBook 返回新 id：' + newId);
   await wait(150);
+  assert(saveBookWrites.filter(x => x === newId).length === 1, 'newBook 主账本只写 1 次（准备阶段不再重复 persist）');
+  assert(backupWrites.length === 1, 'newBook 自动备份仍保留 1 次');
   assert(books[newId] !== undefined, '新建账套已立即写入存储（不依赖防抖）');
   const ids1 = S.listBooks().map(b=>b.id);
   assert(ids1.indexOf(newId) >= 0, '新建后列表含新账套（索引以磁盘为准）');
@@ -175,12 +180,33 @@ const wait = ms => new Promise(r=>setTimeout(r,ms));
     const rr = await r2; assert(rr.ok === false, '不存在账套拒绝切换：' + rr.msg);
   } else { assert(r2.ok === false, '不存在账套拒绝切换'); }
 
+  console.log('\n=== 切换版本冲突 / 结构坏账套应回滚（共用磁盘判据） ===');
+  const badBooks = {
+    B_bad_version: { schemaVersion: 7, subjects: [], vouchers: [] },
+    B_bad_shape: { schemaVersion: 6, subjects: {}, vouchers: [] }
+  };
+  Object.keys(badBooks).forEach(id => { books[id] = JSON.stringify(badBooks[id]); });
+  await S.refreshBookIndex();
+  for (const badId of Object.keys(badBooks)) {
+    const beforeId = S.currentBookId();
+    const beforeMeta = metaStore.last_book;
+    await S.switchBook(badId);
+    await wait(100);
+    assert(S.currentBookId() === beforeId, '坏账套 ' + badId + ' 切换失败后仍在原账套');
+    assert(metaStore.last_book === beforeMeta, '坏账套 ' + badId + ' 切换失败后 meta 指针未改');
+    delete books[badId];
+  }
+  await S.refreshBookIndex();
+
   console.log('\n=== 恢复备份（应立即写入存储 + 刷新索引） ===');
+  saveBookWrites = []; backupWrites = [];
   const st = JSON.parse(JSON.stringify(S.state));
   st.company.name = '恢复后的名称';
   const r3 = S.restoreBookState(st);
   assert(r3 === true, 'restoreBookState 返回 true');
   await wait(150);
+  assert(saveBookWrites.filter(x => x === S.bookId).length === 1, 'restoreBookState 主账本只写 1 次（准备阶段不再重复 persist）');
+  assert(backupWrites.length === 1, 'restoreBookState 自动备份仍保留 1 次');
   const reloaded = JSON.parse(books['default']);
   assert(reloaded.company.name === '恢复后的名称', '恢复结果已写入存储（读取一致）');
 

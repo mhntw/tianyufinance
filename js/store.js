@@ -618,9 +618,32 @@
         if (!v || typeof v !== 'object' || Array.isArray(v)) problems.push(k + ' 应为对象');
       }
     });
-    // meta 不在 emptyState 白名单里，但迁移会遍历 meta.yearBoundaries（跨年校验报告）
-    if (book.meta && book.meta.yearBoundaries != null && !Array.isArray(book.meta.yearBoundaries)) {
-      problems.push('meta.yearBoundaries 应为数组');
+    /* meta 不在 emptyState 白名单里，但迁移会遍历 meta.yearBoundaries（跨年校验报告）。
+       2026-12-21：原校验只守顶层数组，迁移却对每项 .samples/.allDiffs 直接 .forEach ——
+       畸形对象（如 samples:{}）能通过校验却在迁移时抛 TypeError；导入/恢复因类型错误中止
+       还会报成笼统的「文件不是有效账套备份」。这里把迁移会遍历的嵌套字段一并守住。 */
+    if (book.meta && book.meta.yearBoundaries != null) {
+      if (!Array.isArray(book.meta.yearBoundaries)) problems.push('meta.yearBoundaries 应为数组');
+      else book.meta.yearBoundaries.forEach(function (b, i) {
+        if (b == null || typeof b !== 'object' || Array.isArray(b)) {
+          problems.push('meta.yearBoundaries[' + i + '] 应为对象');
+          return;
+        }
+        ['samples', 'allDiffs'].forEach(function (k) {
+          if (b[k] != null && !Array.isArray(b[k])) problems.push('meta.yearBoundaries[' + i + '].' + k + ' 应为数组');
+        });
+      });
+    }
+    /* cashFlowOpening 是懒初始化字段（不在 emptyState 白名单），但迁移会遍历它的每个条目；
+       字符串/数组会让现金流量初始余额页按对象取用时崩溃，故同样在入口拒收。 */
+    if (book.cashFlowOpening != null) {
+      var cf0 = book.cashFlowOpening;
+      if (!cf0 || typeof cf0 !== 'object' || Array.isArray(cf0)) problems.push('cashFlowOpening 应为对象');
+      else Object.keys(cf0).forEach(function (k) {
+        if (cf0[k] != null && (!cf0[k] || typeof cf0[k] !== 'object' || Array.isArray(cf0[k]))) {
+          problems.push('cashFlowOpening.' + k + ' 应为对象');
+        }
+      });
     }
     if (!problems.length) return '';
     return problems.slice(0, 3).join('；') + (problems.length > 3 ? ' 等 ' + problems.length + ' 处' : '');
@@ -667,9 +690,8 @@
       param: {
         standard: stdMeta.label,
         voucherWord: '记',
-        // 账簿开关（仅保留已接真的两项；其余开关本项目无消费方，已移除）
-        bookHideZero: false,           // 无发生额且余额为0不显示
-        bookExpandAll: true            // 展开所有级次（默认✓）
+        // 账簿开关（仅保留已接真的项；其余开关本项目无消费方，已移除）
+        bookHideZero: false            // 无发生额且余额为0不显示
       }
     };
   }
@@ -922,7 +944,7 @@
     state: null,
     bookId: '',
     // 说明：
-    // screenLockPassword —— 屏保锁屏密码（当前无设置入口，保留字段兼容旧数据）。
+    // screenLockPassword —— 锁屏密码（设置页「安全设置」与高危操作确认共用；旧数据兼容键）。
     // opPassword —— 高危操作密码（导入数据 / 本地备份恢复等会覆盖账本的操作），
     // 在设置页单独设置；留空清除；opOverridden=true 表示用户已单独设置。
     settings: {
@@ -1032,9 +1054,22 @@
       }).catch(function () { return Promise.resolve(); });
     },
 
-    /* 解析并应用一段磁盘账套 JSON —— 两个加载入口（首次加载 / 刷新重载）共用同一实现。
+    /* 磁盘账套 JSON 的两条硬判据（首次加载 / 切换账套共用，2026-12-21 抽单点）：
+       · 结构：subjects / vouchers 必须都是数组（truthy 对象、字符串、空对象都不算账套）；
+       · 版本：只能是本版本、可迁移的 v5，或未标注版本（旧账套）。
+       只返回判据，不决定后果：首次加载是「阻塞 + 提示 + 待恢复」，切换是「回滚」；
+       两处的检查顺序也各自保留（首次加载先结构、切换先版本），避免行为漂移。 */
+    _bookDiskIssues: function (res) {
+      return {
+        shapeBad: !(res && Array.isArray(res.subjects) && Array.isArray(res.vouchers)),
+        versionBad: !!(res && res.schemaVersion != null && res.schemaVersion !== SCHEMA_VERSION && res.schemaVersion !== 5)
+      };
+    },
+
+    /* 解析并应用一段磁盘账套 JSON —— 当前唯一调用方是首次加载（_loadCurrentBook，传 true）。
      * 版本分流：v6 直通；v5 或无版本号 → 自动迁移到 v6；其他版本 → 交 __onSchemaMismatch 由 UI 决策。
-     * resetOnMissing=true 时，文件缺失/损坏回落到空账套（首次加载场景）；false 则保留内存数据（刷新场景）。 */
+     * resetOnMissing=true：文件缺失/损坏回落到空账套；false 为将来可能的刷新重载预留
+     * （当前无调用方，原 loadCurrentBookFromDisk 已移除），保留内存数据。 */
     _consumeDiskBook: function (txt, resetOnMissing) {
       var self = this;
       var reset = function () { self.state = emptyState(); self.normalizeState(); self.ensureCashFlowFields(); };
@@ -1043,14 +1078,15 @@
       try { res = JSON.parse(txt); } catch (e) {
         /* 能读到却解析不了 = 文件已损坏。首次加载时内存只是兜底空账套，必须设写盘闸门，
            否则下一次 persist 会把损坏文件原地覆盖（原文件就再也救不回来了）。
-           刷新重载（resetOnMissing=false）不设：内存是旧的好数据，继续写盘反而是修复。 */
+           resetOnMissing=false 的预留分支不设：内存是旧的好数据，继续写盘反而是修复。 */
         if (resetOnMissing) this._markBookWriteBlocked('账套文件 JSON 解析失败（文件可能已损坏）');
         throw new Error('parse_fail');
       }
       if (res && res.empty) { if (resetOnMissing) reset(); return Promise.resolve(); }
+      var issues = this._bookDiskIssues(res);
       /* 核心结构必须是**数组**：空对象 / 字符串同样算坏文件（原先的 truthy 判定会放过它们，
          随后页面 forEach 崩或整块数据消失）。此处用 isArray 严格判定。 */
-      if (!(res && Array.isArray(res.subjects) && Array.isArray(res.vouchers))) {
+      if (issues.shapeBad) {
         /* 能 parse 但结构坏：不静默 —— 原先直接 reset 成空账套，用户只看到"账套被清空"，
            随后一次操作就把原文件覆盖。现改为：首次加载暂停写盘并提示，等「数据恢复」或重新导入。 */
         if (resetOnMissing) {
@@ -1062,11 +1098,11 @@
       }
       // 文件可读、结构正确 → 自动解除写盘闸门（避免一次瞬时读取/解析故障让软件永久只读）
       this._clearBookWriteBlock();
-      if (res.schemaVersion != null && res.schemaVersion !== SCHEMA_VERSION && res.schemaVersion !== 5) {
+      if (issues.versionBad) {
         /* 版本冲突与「解析失败/结构坏」同属不可信文件：首次加载时内存只是兜底空账套，
            弹窗等待用户确认期间任何 persist() 都会把空账套原地写回原文件 —— 原文件再也救不回来。
            故这里必须设写盘闸门（此前只有解析/结构坏两处设了，唯独漏了本分支）。
-           刷新重载(resetOnMissing=false)内存握着旧的好数据，不设闸门（与解析失败同口径）。 */
+           resetOnMissing=false 的预留分支内存握着旧的好数据，不设闸门（与解析失败同口径）。 */
         if (resetOnMissing) this._markBookWriteBlocked('账套文件版本(' + res.schemaVersion + ')与程序(' + SCHEMA_VERSION + ')不一致，待用户确认');
         // 版本不一致（既非本版本、也非可迁移的 v5）：不静默忽略，交 UI 决策
         console.warn('[Store] 账套文件版本(' + res.schemaVersion + ') 与程序(' + SCHEMA_VERSION + ') 不一致');
@@ -1167,8 +1203,7 @@
            不拦就会把它写回、覆盖掉那份还没能读出来的原文件。下次成功读取会自动解锁。 */
         self._markBookWriteBlocked('读取账套文件失败：' + ((err && err.message) || err));
         self.state = emptyState(); self.normalizeState();
-        // 与「刷新重载」路径（loadCurrentBookFromDisk）同一口径：损坏必须让用户看见，
-        // 否则下次 persist 会把空账套写回原文件，用户以为账套被"清空"。
+        // 损坏必须让用户看见，否则下次 persist 会把空账套写回原文件，用户以为账套被"清空"。
         self._reportBookBroken(self.bookId);
       });
     },
@@ -1237,11 +1272,11 @@
       if (typeof window.Storage !== 'undefined') {
         /* 页面关闭兜底：此刻无法再给用户任何 UI 提示（窗口正在销毁），静默是合理的；
            但仍必须留一条日志 ——「关页面时最后几笔没落盘」不能完全无迹可查。
-           ⚠ 关键：Storage.saveBook / saveBackup **内部已 catch、恒 resolve**，写盘失败藏在
-             `r.ok === false` 里。原写法只挂 `.catch(...)`，它收不到 r.ok=false —— 于是连这里
-             承诺的那条日志都不会打，写失败 100% 静默（与注释自相矛盾）。
+           ⚠ 两条失败路径都要接：Storage.saveBook 内部已 catch、恒 resolve，失败藏在
+             `r.ok === false`；Storage.saveBackup 失败则会 reject，必须靠 `.catch(...)` 捕获。
+             原写法只挂 `.catch(...)`，收不到 saveBook 的 r.ok=false —— 连这里承诺的日志都打不出。
            现主账本改走唯一判定点 _saveBookChecked（失败会进 _onSaveFail，窗口未销毁时还能亮红条）；
-           备份没有 checked 版本，就地判 r.ok。 */
+           备份两路都判（就地判 r.ok + .catch）。 */
         if (needBook) this._saveBookChecked(bid).then(function (ok) {
           if (!ok) console.warn('[exit-flush] 关闭时主账本兜底写入失败（已判 r.ok，不是静默）');
         });
@@ -1282,25 +1317,6 @@
         });
       }
     },
-    // 从磁盘真实文件（<应用数据目录>/添钰财务/books/<id>.json，由 Rust Storage 引擎管理）拉取权威账本。
-    // 复用 _loadCurrentBook（已含 normalize / 币种对齐 / ensureVoucherIds / ensureCashFlowFields）。
-    // 版本冲突仍交由 __onSchemaMismatch 钩子决策，避免静默丢数据。
-    loadCurrentBookFromDisk: function () {
-      var self = this;
-      if (typeof window.Storage === 'undefined') {
-        // 引擎未就绪：保留内存数据，不切换
-        console.warn('[Store] Storage 引擎未加载，跳过从磁盘加载');
-        return;
-      }
-      window.Storage.loadBook(this.bookId)
-        .then(function (txt) { return self._consumeDiskBook(txt, false); })
-        .catch(function (err) {
-          var emsg = (err && err.message) || '';
-          console.error('[Store] 读取本地账套文件「' + self.bookId + '」失败：' + emsg);
-          self._reportBookBroken(self.bookId);
-        });
-    },
-
     // 当前激活账套服务端不可读：提示，维持在本地兜底数据，不做任何自动切换/导入。
     // 注：此处**不再**记录 this._bookBroken / _bookBrokenId —— 全库无读取点（只写不读），
     //     唯一的对外可见路径就是下面的 __showBookBroken（页面顶部横幅）。
@@ -1542,6 +1558,19 @@
       }
     },
 
+    /* 同步准备阶段临时屏蔽 persist —— 只给「整本替换后立即保存」的入口用。
+       ensureCashFlowMap / normalizeState / addLog 都会各自 persist()，新建账套与恢复账套
+       原先因此连续写 3~4 次同一份 state；这里统一屏蔽，由调用方最后只走一次
+       _saveBookChecked（写前体检 + 成败判定）+ backupNow（保留自动备份）。
+       只屏蔽 persist 本体；_writeLocalBookSafe / appendChangeLog 等副作用照常发生。
+       fn 必须同步执行，finally 保证恢复，避免影响后续业务。 */
+    _withoutAutoPersist: function (fn) {
+      var original = this.persist;
+      var self = this;
+      this.persist = function () { };
+      try { return fn.call(self); } finally { self.persist = original; }
+    },
+
     // 当前账套 id
     currentBookId: function () { return this.bookId; },
 
@@ -1633,15 +1662,19 @@
       this.bookId = id;
       setCurBookId(id);
       var self = this;
+      // 准备阶段（现金流映射 + 操作日志）各自会 persist；统一屏蔽后只落一次盘。
+      // _writeLocalBookSafe / appendChangeLog 仍在 _withoutAutoPersist 内照常执行。
+      this._withoutAutoPersist(function () {
+        self.ensureCashFlowMap();
+        self.addLog('新建账套', '新建账套「' + (st.company.name || name || '') + '」', '账套');
+      });
       // 立即写入真实文件（<应用数据目录>/添钰财务/books/<id>.json），不依赖防抖，
-      // 防止快速切换时账套只存在于内存、刷新后丢失。
-      this.ensureCashFlowMap();
-      this.addLog('新建账套', '新建账套「' + (st.company.name || name || '') + '」', '账套');
-      this.persist();
-      // 落盘成败必须判定（失败时 _saveBookChecked 会走"保存失败"告警横幅，不再静默）；
-      // 落盘完成后（而非立即）再刷新账套列表，确保新建账套一定会出现在列表里
-      // （避免 saveBook 异步写盘与 refreshBookIndex 读盘竞态导致刚建的账套短暂缺失）。
-      this._saveBookChecked(id).then(function () { self.refreshBookIndex(); });
+      // 防止快速切换时账套只存在于内存、刷新后丢失。落盘成败必须判定（失败走告警横幅）；
+      // 落盘完成后（而非立即）再刷新账套列表，避免 saveBook 异步写盘与 refreshBookIndex 读盘竞态。
+      this._saveBookChecked(id).then(function () {
+        self.backupNow();
+        self.refreshBookIndex();
+      });
       return id;
     },
 
@@ -1674,7 +1707,6 @@
       this.bookId = id; this.state = book;
       // 导入的是完整可信账套（已过 checkBookShape）：解除损坏文件写盘闸门
       this._clearBookWriteBlock();
-      if (this.state.schemaVersion == null) this.state.schemaVersion = SCHEMA_VERSION; // 导入账套补版本号，避免每次加载误判版本冲突
       // 补全账套字段并自动判定会计准则（导入不含 standard 字段，按科目自动判定，
       // 避免一律默认为旧准则把 6xxx 小企业准则账套标错）；normalizeState 内部含 detectStandardBySubjects 判定。
       if (typeof this.normalizeState === 'function') { try { this.normalizeState(); } catch (e) { console.warn('normalizeState 失败：' + e); } }
@@ -1727,6 +1759,7 @@
      * 校验放宽为「company 或 subjects」二者之一（都是合法备份的特征：应用内快照带 company，
      *   早期导出可能只有 subjects）。 */
     restoreBookState: function (st, opts) {
+      var self = this;
       opts = opts || {};
       if (!st || (!st.company && !st.subjects)) { console.warn('[restoreBookState] 无效备份数据'); return false; }
       // 备份也是外部输入：同样的形状校验（见 checkBookShape）。不过就**不动**当前账套 ——
@@ -1748,18 +1781,22 @@
       this._clearBookWriteBlock();
       // 【必须作废总账缓存】恢复的是**同一账套**（bookId 不变），而缓存键是 bookId|month ——
       // 不作废的话，恢复后查询同月份会命中「恢复前」的旧缓存，账簿/报表继续显示旧数。
-      this._invalidate();
-      this.normalizeState();
-      this.ensureVoucherIds();
-      this.ensureCashFlowFields();
-      this._writeLocalBookSafe();
-      this.addLog(opts.logWord || '恢复备份', opts.logText || '从备份恢复账套状态', '账套');
+      /* 准备阶段（normalizeState / ensureCashFlowFields / addLog）各自会 persist，
+         原先连同下方两次落盘一共写 3~4 次同一份 state；统一屏蔽后只落一次。
+         _writeLocalBookSafe / appendChangeLog 仍照常执行。 */
+      this._withoutAutoPersist(function () {
+        self._invalidate();
+        self.normalizeState();
+        self.ensureVoucherIds();
+        self.ensureCashFlowFields();
+        self._writeLocalBookSafe();
+        self.addLog(opts.logWord || '恢复备份', opts.logText || '从备份恢复账套状态', '账套');
+      });
       // 立即落真实文件（<应用数据目录>/添钰财务/books/<id>.json）—— 不依赖防抖。
       // ⚠ 原先直接调 window.Storage.saveBook(...).catch(...)：saveBook 内部已 catch、恒 resolved，
       //   那条 .catch 是**死代码** —— 恢复后界面已是新数据而盘上仍是旧数据，此处却一声不响。
-      //   改走唯一判定点 _saveBookChecked（写盘失败即触发保存失败告警横幅）。
-      this._saveBookChecked(this.bookId);
-      this.persist(); // 再确认一次（含自动备份 + 变更日志）
+      //   改走唯一判定点 _saveBookChecked（写盘失败即触发保存失败告警横幅），并补回自动备份。
+      this._saveBookChecked(this.bookId).then(function () { self.backupNow(); });
       // 纯本地单机版：数据已落本地，无需同步云端
       if (window.__refreshAll) window.__refreshAll();
       this.refreshBookIndex(); // 同步列表索引
@@ -1816,13 +1853,14 @@
           if (!txt) { rollbackToPrev('账套文件为空或不存在'); return; }
           var res;
           try { res = JSON.parse(txt); } catch (e) { rollbackToPrev('账套文件不是合法 JSON：' + (e && e.message || e)); return; }
+          var issues = self._bookDiskIssues(res);
           // 版本既不是本版本、也不是可迁移的 v5：不静默处理，回滚到原账套（与首次加载同一判据）
-          if (res && res.schemaVersion != null && res.schemaVersion !== SCHEMA_VERSION && res.schemaVersion !== 5) {
+          if (issues.versionBad) {
             rollbackToPrev('目标账套版本(' + res.schemaVersion + ') 无法由本程序读取');
             return;
           }
           // 与首次加载同一判据：核心结构必须是数组（truthy 的对象/字符串会放坏文件过关）
-          if (res && Array.isArray(res.subjects) && Array.isArray(res.vouchers)) {
+          if (!issues.shapeBad) {
             // 与首次加载共用**同一条**迁移链路（快照 → 迁移 → 自检 → 落盘 → 回读）。
             // 此前这里只补一个版本号就完事，v5 老账套切过来会整体错 10000 倍。
             // 校验通过即视为「已采用目标账套」，指针照写：saved=false 还包含
@@ -5663,12 +5701,14 @@
       // 合并后做净值/累计折旧兜底补算（表单 _collectAsset 不采集 accumDepr/netValue* 字段，
       // 直接 Object.assign 后可能为 undefined 或原值未同步，需要主动补算）
       var r = this.state.fixedAssets[idx];
-      r.original = amt(r.original);
-      r.accumDeprBegin = amt(r.accumDeprBegin);
-      r.accumDepr = amt(r.accumDepr);
-      r.impairment = amt(r.impairment);
-      r.netValueBegin = amt(r.netValueBegin);
-      r.netValueEnd = amt(r.netValueEnd);
+      /* 【单位契约】入参 fa 的金额字段是「元」（表单/外部调用口径），只换算本次实际传入的字段；
+       * 未传入的既有字段已是内部定点整数，不得再 amt()（否则 ×10000 倍）。
+       * 2026-12-21 修复：原先无条件 amt(r.*) 且漏了 salvage / yearDepr ——
+       *   · 部分更新（如仅改资料字段）会把既有定点金额再放大 10000 倍；
+       *   · 表单传入的 salvage / yearDepr 是元值却未换算，落库缩小 10000 倍。 */
+      ['original', 'accumDeprBegin', 'accumDepr', 'salvage', 'impairment', 'netValueBegin', 'netValueEnd', 'yearDepr'].forEach(function (k) {
+        if (fa && fa[k] !== undefined) r[k] = amt(fa[k]);
+      });
       // 卡片表单只有「期初累计折旧」一个输入框（没有"期末"栏），二者语义恒等 ——
       // 都是【锚点月末】的累计：_accumDeprAt（列表显示）读 accumDeprBegin，
       // assetMonthlyDepr（实提）读 accumDepr。原实现仅在旧值为 0 时才同步，
@@ -5734,9 +5774,28 @@
     // 无凭证的（历史遗留清理态）→ 直接恢复卡片。
     // ⚠️ 本方法会删凭证，只用于用户显式撤销；「清理失败后回滚刚标记的卡片」只能回滚本次新标记的
     //   （彼时无凭证，走无凭证分支），否则会误删既有凭证（见 Asset.js 回滚处）。
-    cancelCleanFixedAsset: function (id) {
+    cancelCleanFixedAsset: function (id, opts) {
+      opts = opts || {};
       var fa = this.state.fixedAssets.filter(function (x) { return x.id === id; })[0];
       if (!fa) return { ok: false, msg: '卡片不存在' };
+      /* 【2026-12-21】清理期间顺序守卫：清理后账上已继续计提（后续折旧凭证不含该卡）时，
+       * 取消清理会让卡片基准停在被清理月、落后后续期间，下一期计提的对齐预览会要求补提、
+       * 但总账 1602 并没有这部分折旧 → 校准必然拒绝（实测差 328.09 元、之后每月卡死）。
+       * 清理期间及之后漏提的折旧是否补提属会计政策，软件不擅自处理，故只支持在后续期间计提前取消
+       * （此时 lastDepr <= cleanPeriod，可立即撤销）；opts.rollback 是清理生成失败时回滚刚落的标记，
+       * 不涉及凭证，直接放行。 */
+      var cleanMonth = fa.cleanPeriod || '';
+      var lastDepr = this._lastDeprVoucherMonth();
+      if (!opts.rollback && cleanMonth && lastDepr && lastDepr > cleanMonth
+        && num(this.assetMonthlyDepr(fa)) > 0) {
+        return {
+          ok: false,
+          msg: '无法取消清理：「' + (fa.name || fa.code || '该资产') + '」清理期间 ' + cleanMonth
+            + ' 之后账上已继续计提到 ' + lastDepr + '（后续折旧凭证未包含该资产）。'
+            + '清理期间及之后漏提的折旧是否补提属会计政策，系统不自动处理；此时直接取消清理会让卡片基准'
+            + '落后于后续期间、下一期计提被校准拦截。只支持在后续期间计提之前取消清理。'
+        };
+      }
       var vno = fa.cleanVoucher;
       var vid = fa.cleanVoucherId;
       if (vno || vid) {
@@ -5768,7 +5827,7 @@
       this.persist();
       return { ok: true };
     },
-    /* 清理前的「折旧基准落后」判定（唯一实现，2026-11-04；页面与 genCleanVoucher 共用）。
+    /* 清理前的「折旧基准落后」判定 + 清理期间顺序校验（唯一实现，页面与 genCleanVoucher 共用）。
      * 背景：清理凭证按卡片 accumDepr（锚点月末余额）转出累计折旧。锚点停在账上最后一期之前时，
      *   这段已计提的折旧不会被转出，总账 1602 会残留同等金额
      *   （实测绅蓝之星 19 张卡锚点 2026-07、账上已记到 2026-09，合计 46,824.80）。
@@ -5776,27 +5835,69 @@
      * 【为什么不在清理时自动对齐】对齐金额是「月折旧 × 期数」的推算，而某张卡是否真的参与了
      *   那几期无法从总账反查（凭证没有到卡的可靠关联）。放在计提流程里经「校准」确认，
      *   比在清理时静默推算安全。
-     * @returns null（可清理）| { lagN, anchor, lastDepr, gap, msg }
-     */
-    assetCleanLag: function (fa) {
+     * 【2026-12-21 增加 month 顺序校验（传 month 才检查，旧调用不传保持原口径）】
+     *   ① 清理月早于卡片锚点（回溯清理）：会把锚点之后期间的折旧提前在更早月份转出
+     *      （实测锚点 2026-11、在 2026-10 清理，10 月多转出 1 期 328.10、期间错配）；
+     *   ② 清理月在锚点之后、且该卡在锚点+1..清理月间仍有应提折旧（先清理后计提/跳月清理）：
+     *      清理后该卡状态变「清理」，当月计提会跳过它，整月折旧永久漏提
+     *      （实测绅蓝 0004 先清理 2026-12 再计提，该月 328.10 被跳过）。
+     *   合法顺序只有两种：在已计提到的锚点月清理，或先把该卡按月计提到清理月（当月减少当月照提）再清理。
+     * @returns null（可清理）| { code, lagN?, anchor, lastDepr, gap?, missing?, msg } */
+    assetCleanLag: function (fa, month) {
       if (!fa) return null;
       var lastDepr = this._lastDeprVoucherMonth();
       var anchor = this._faAnchorMonth(fa);
-      if (!lastDepr || !anchor) return null;
-      var lagN = monthsBetween(anchor, lastDepr);
-      if (lagN <= 0) return null;
-      var md = num(this.assetMonthlyDepr(fa));
-      var cap = Math.max(0, num(fa.original) - num(fa.salvage));
-      var should = num(fa.accumDeprBegin) + md * lagN;
-      if (cap > 0 && should > cap) should = cap;
-      var gap = should - num(fa.accumDepr);
-      if (gap < AMT_CENT) return null;            // 不足 1 分不打断（会计最小单位是分）
-      return {
-        lagN: lagN, anchor: anchor, lastDepr: lastDepr, gap: gap,
-        msg: '折旧基准停在 ' + anchor + '，而账面折旧已记到 ' + lastDepr + '（' + lagN +
-          ' 期），直接清理会少转出累计折旧 ' + money(gap) + ' 元（总账 1602 会残留同等金额）。' +
-          '请先到「计提折旧」完成基准对齐，再回来清理。'
-      };
+      if (!anchor) return null;
+      if (lastDepr) {
+        var lagN = monthsBetween(anchor, lastDepr);
+        if (lagN > 0) {
+          var md = num(this.assetMonthlyDepr(fa));
+          var cap = Math.max(0, num(fa.original) - num(fa.salvage));
+          var should = num(fa.accumDeprBegin) + md * lagN;
+          if (cap > 0 && should > cap) should = cap;
+          var gap = should - num(fa.accumDepr);
+          if (gap >= AMT_CENT) {
+            return {
+              code: 'lag', lagN: lagN, anchor: anchor, lastDepr: lastDepr, gap: gap,
+              msg: '折旧基准停在 ' + anchor + '，而账面折旧已记到 ' + lastDepr + '（' + lagN +
+                ' 期），直接清理会少转出累计折旧 ' + money(gap) + ' 元（总账 1602 会残留同等金额）。' +
+                '请先到「计提折旧」完成基准对齐，再回来清理。'
+            };
+          }
+        }
+      }
+      if (month && anchor && String(month) !== String(anchor)) {
+        if (String(month) < String(anchor)) {
+          return {
+            code: 'past', anchor: anchor, lastDepr: lastDepr, month: String(month),
+            msg: '清理期间 ' + month + ' 早于卡片已计提到 ' + anchor + ' 月，不能回溯到更早月份清理'
+              + '（会把 ' + anchor + ' 月及之后的累计折旧提前转出，造成期间错配）。请在 ' + anchor + ' 月或之后的期间清理。'
+          };
+        }
+        var self = this;
+        /* 清理生成时卡片已被标记为「清理」，_assetDeprRaw 会直接返回 0 —— 用「仍正常」的副本
+         * 判断该卡在锚点之后本应计提哪些月份，否则这里永远查不到漏提月份。 */
+        var liveProbe = Object.assign({}, fa, { status: '正常', cleanPeriod: '' });
+        var missing = [];
+        var cur = addMonths(anchor, 1);
+        while (cur <= String(month)) {
+          if (num(self._assetDeprRaw(liveProbe, cur)) > 0) missing.push(cur);
+          cur = addMonths(cur, 1);
+        }
+        if (missing.length) {
+          var mlist = missing.length > 1
+            ? (missing[0] + '～' + missing[missing.length - 1] + '，共 ' + missing.length + ' 期')
+            : missing[0];
+          var closedHint = this.isPeriodClosed(missing[0]) ? '（' + missing[0] + ' 已结账，请先反结账）' : '';
+          return {
+            code: 'ahead', anchor: anchor, lastDepr: lastDepr, month: String(month), missing: missing,
+            msg: '清理期间 ' + month + ' 之前还有未计提的折旧（' + mlist + '）。'
+              + '固定资产须按月顺序计提、当月减少当月照提：请先到「计提折旧」计提 ' + missing[0] + closedHint
+              + '，再回来清理；否则这些期间会漏提。'
+          };
+        }
+      }
+      return null;
     },
     // 对已清理且未生成清理凭证的卡片生成清理凭证
     // 分录：借 固定资产清理(账面净值=原值-累计折旧-减值准备) / 累计折旧 / 减值准备，贷 固定资产(原值)
@@ -5815,7 +5916,7 @@
         if (fa.cleanVoucher) return;
         /* 【2026-11-04】基准落后 → 拒绝生成（错一张就整批不生成，保持原子性）。
            否则按锚点值转出累计折旧，锚点之后的已提折旧会留在 1602 上（见 assetCleanLag 注释）。 */
-        var lag = self.assetCleanLag(fa);
+        var lag = self.assetCleanLag(fa, month);
         if (lag) { errMsg = '「' + fa.name + '」' + lag.msg; return; }
         var orig = num(fa.original), dep = num(fa.accumDepr), imp = num(fa.impairment);
         var net = Math.max(0, orig - dep - imp); // 账面净值
@@ -6055,6 +6156,262 @@
       });
       return { need: cards.length > 0, last: last, cards: cards, total: total, periods: periods };
     },
+    /* 计提顺序守卫（2026-12-21）：必须按月顺序计提，不能跳月，也不能回头补提/重提早于最新一期的期间。
+     *
+     * 【为什么必须拦在 store 层】实测两个会静默改坏账面的场景：
+     *   ① 跳月：跳过 2026-12 直接提 2027-01 —— 2026-12 无凭证、也没入卡片锚点区间，该期折旧
+     *      永久少提（结账检查只是 warn「本期有 N 项资产待计提折旧」，不硬拦）；
+     *      实测绅蓝之星仅记 1 期（periodUsed 27→28、锚点 2026-11→2027-01），整月 14,767.46 丢失。
+     *   ② 回头重提旧月：先提 2026-12 再重提 2026-11 —— 作废 11 月凭证会从卡片扣掉 11 月金额并回退
+     *      锚点，但 12 月凭证仍在账上，重提又把锚点写成 2026-11，导致 2026-12 报表卡片累计虚增
+     *      14,767.45、下一期校准无法通过（不可校准：差 14767.45 元）。系统只允许重提最新一期。
+     * 【判定口径（与实际计提共用 assetDeprRaw 单点）】
+     *   A 账上已有折旧凭证（last）：
+     *     · month < last → 禁止（code:'past'）；
+     *     · month > last+1 → 逐月检查中间月是否有存续卡应提（_assetDeprRaw > 0），有则禁止（code:'skip'）；
+     *       中间月确实无卡应提（期间无资产/全提满）时不误拦；
+     *     · 其余放行（含重提最新一期 last）。
+     *   B 账上还没有折旧凭证：
+     *     · 最早应提月 = 各存续卡「锚点 + 1」与账套启用月中的最早者（且该月确有应提额）；
+     *       若 month 晚于最早应提月 → 禁止（code:'skip'）；等于/早于则放行（无卡可提交原逻辑提示）。
+     * 【只读】不改任何数据；Asset.js（点击前与期间提示）与 depreciateMonth（硬闸门）共用本实现。 */
+    depreciationOrderGuard: function (month) {
+      month = String(month || '');
+      if (!/^\d{4}-\d{2}$/.test(month)) return { ok: true, last: '' };
+      var self = this;
+      var live = (this.state.fixedAssets || []).filter(function (fa) {
+        return fa.status !== '清理' && !fa.cleanPeriod;
+      });
+      var last = this._lastDeprVoucherMonth();
+      if (last) {
+        if (month < last) {
+          return {
+            ok: false, code: 'past', last: last, month: month,
+            msg: '不能回头重提/补提 ' + month + ' 折旧：账上折旧凭证已记到 ' + last
+              + '，卡片基准已推进到后续期间；直接重提会让卡片锚点退回旧月份、导致后续报表与总账不平。'
+              + '系统只允许重提最新一期（' + last + '）。'
+          };
+        }
+        if (month > addMonths(last, 1)) {
+          var miss = [];
+          var cur = addMonths(last, 1);
+          while (cur < month) {
+            if (live.some(function (fa) { return num(self._assetDeprRaw(fa, cur)) > 0; })) miss.push(cur);
+            cur = addMonths(cur, 1);
+          }
+          if (miss.length) {
+            var mlist = miss.length > 1
+              ? (miss[0] + '～' + miss[miss.length - 1] + '，共 ' + miss.length + ' 期')
+              : miss[0];
+            var closedHint = this.isPeriodClosed(miss[0]) ? '（' + miss[0] + ' 已结账，请先反结账）' : '';
+            return {
+              ok: false, code: 'skip', last: last, month: month, missing: miss,
+              msg: '折旧须按月顺序计提、不能跳月：' + last + ' 之后还有未计提月份 ' + mlist + '。'
+                + '请先计提 ' + miss[0] + closedHint + '，再计提 ' + month + '。'
+            };
+          }
+        }
+        return { ok: true, last: last };
+      }
+      var sm = (this.state.company && this.state.company.startMonth) || '';
+      var earliest = '';
+      live.forEach(function (fa) {
+        var anchor = self._faAnchorMonth(fa);
+        if (!anchor) return;
+        var cand = addMonths(anchor, 1);
+        if (sm && cand < sm) cand = sm;
+        if (num(self._assetDeprRaw(fa, cand)) <= 0) return;
+        if (!earliest || cand < earliest) earliest = cand;
+      });
+      if (earliest && month > earliest) {
+        var miss2 = [];
+        var c2 = earliest;
+        while (c2 < month) {
+          if (live.some(function (fa) { return num(self._assetDeprRaw(fa, c2)) > 0; })) miss2.push(c2);
+          c2 = addMonths(c2, 1);
+        }
+        var mlist2 = miss2.length > 1
+          ? (miss2[0] + '～' + miss2[miss2.length - 1] + '，共 ' + miss2.length + ' 期')
+          : earliest;
+        var closedHint2 = this.isPeriodClosed(earliest) ? '（' + earliest + ' 已结账，请先反结账）' : '';
+        return {
+          ok: false, code: 'skip', last: '', month: month, missing: miss2,
+          msg: '折旧须按月顺序计提、不能跳月：最早应从 ' + earliest + ' 开始计提（' + mlist2
+            + '），不能直接计提 ' + month + '。请先计提 ' + earliest + closedHint2 + '。'
+        };
+      }
+      return { ok: true, last: '' };
+    },
+    /* 重新计提某月折旧前：若该月折旧凭证的实提额快照包含「当前已清理」的卡片，禁止重提。
+     * 【为什么】清理凭证按卡片 accumDepr（含该月折旧）转出。重提会把该月从该卡回滚掉、
+     *   新凭证也不再包含它，而清理凭证金额不变 → 总账 1602 比存活卡片少整月折旧
+     *   （实测绅蓝 0004 洗衣机烘干机：2026-11 清理后重提 11 月，1602 与卡片差 328.09 元）。
+     * 判定与 depreciateMonth 的作废回滚同源：有 deprLines 用快照，老凭证先由 _deprLinesFromVoucher 反推。
+     * @returns null | { code:'cleanConflict', msg } */
+    _deprRedoCleanBlock: function (v, month) {
+      if (!v) return null;
+      var lines = (v.deprLines && v.deprLines.length) ? v.deprLines : this._deprLinesFromVoucher(v);
+      if (!lines || !lines.length) return null;
+      var ids = {};
+      lines.forEach(function (l) { if (l && l.id != null) ids[l.id] = 1; });
+      var hit = (this.state.fixedAssets || []).filter(function (fa) {
+        return ids[fa.id] && (fa.status === '清理' || fa.cleanPeriod);
+      });
+      if (!hit.length) return null;
+      var names = hit.slice(0, 3).map(function (fa) {
+        return (fa.code ? fa.code + ' ' : '') + (fa.name || '');
+      }).join('、');
+      return {
+        code: 'cleanConflict',
+        msg: '不能重新计提 ' + (month || voucherMonth(v)) + ' 折旧：本月折旧凭证包含已清理资产「' + names
+          + (hit.length > 3 ? ' 等 ' + hit.length + ' 张' : '')
+          + '」的本月折旧；其清理凭证已按含本月折旧的累计转出，重提会剔除该资产本月折旧，'
+          + '导致清理凭证与折旧凭证、总账「累计折旧」不平。请先在该卡片执行「取消清理」后再重提，或改在其他期间操作。'
+      };
+    },
+    /* 重新计提某月折旧前的只读预览（2026-12-21）
+     * 【为什么需要】depreciateMonth 遇到「本期已有折旧凭证」时，会先 removeVoucher 作废旧凭证并
+     *   回滚卡片，然后才计算 depreciationAlignPreview。若此时再弹「折旧基准对齐」Confirmation，
+     *   用户点取消只能阻止后续计提，无法撤销已经发生的作废/回滚 —— 页面却提示「未对齐，也未计提」。
+     *   实测绅蓝之星 2026-11：19 张卡 / 80 期 / 61,592.17 元，取消后旧凭证已删、卡片已回滚。
+     * 【本方法做什么】在不写任何 state 的前提下，模拟「作废本期凭证 + 回滚卡片」后的账上最后一期
+     *   与卡片锚点，给出与 depreciateMonth 完全同一口径的对齐预览和校准结果。UI 在作废前一次性
+     *   确认；取消则零副作用，确认后才以 opts.align:true 调用 depreciateMonth 一次走完。
+     * 【只读】不改卡片、不删凭证、不写日志；generalLedger 取数沿用现有缓存，不污染账套数据。 */
+    depreciationRedoAlignPreview: function (month) {
+      var ord = this.depreciationOrderGuard(month);
+      if (ord && ord.ok === false) {
+        return { need: false, last: ord.last || '', cards: [], total: 0, periods: 0, calibration: null, blocked: true, code: ord.code, msg: ord.msg };
+      }
+      var dupV = this._deprVoucherOf(month);
+      var m = this._accDeprMatcher();
+      var last = '';
+      (this.state.vouchers || []).forEach(function (v) {
+        if (v.deleted === 'y' || (dupV && v.id === dupV.id)) return;
+        if (!(v.entries || []).some(m.test)) return;
+        var ym = String(v.date || '').slice(0, 7);
+        if (ym > last) last = ym;
+      });
+      var empty = { need: false, last: last, cards: [], total: 0, periods: 0, calibration: null, blocked: false };
+      if (!dupV) return empty;
+      var dupRef = this._assetRefOf(dupV);
+      var isOwnDepr = (dupV.kind === this.VOUCHER_KINDS.DEPR) || !!dupRef;
+      if (!isOwnDepr) {
+        empty.blocked = true;
+        empty.msg = '该月已存在折旧凭证（' + (dupV.word || '记') + '-' + (dupV.no != null ? dupV.no : '')
+          + '），且不是本系统生成的，不能在这里重新计提。';
+        return empty;
+      }
+      var cleanBlock = this._deprRedoCleanBlock(dupV, month);
+      if (cleanBlock) {
+        empty.blocked = true;
+        empty.code = cleanBlock.code;
+        empty.msg = cleanBlock.msg;
+        return empty;
+      }
+      var self = this;
+      var vno = (dupV.word || '') + '-' + (dupV.no != null ? dupV.no : '');
+      // 回滚口径与 _revertAssetDepr / _revertAssetDeprByLines 严格一致：优先用快照，
+      // 老凭证先尝试从分录反推，推不出来才退回「记-N 字号 + 现场月折旧」旧逻辑。
+      var byId = {};
+      var lines = (dupV.deprLines && dupV.deprLines.length) ? dupV.deprLines : this._deprLinesFromVoucher(dupV);
+      if (lines && lines.length) {
+        lines.forEach(function (l) {
+          if (l && l.id != null) byId[l.id] = { amt: round2(num(l.amt)), anchorBefore: l.anchorBefore };
+        });
+      } else {
+        var depSubj = this.subjectRole('ACC_DEPR');
+        var depCode = depSubj ? String(depSubj.code) : '';
+        var vchTotal = 0;
+        (dupV.entries || []).forEach(function (e) {
+          if (num(e.cr) > 0 && depCode && String(e.code) === depCode) vchTotal += num(e.cr);
+        });
+        var picked = [];
+        (this.state.fixedAssets || []).forEach(function (fa) {
+          if (!fa.deprVoucher || fa.deprVoucher !== vno) return;
+          var amt = round2(self.assetMonthlyDepr(fa));
+          if (amt > 0) picked.push({ id: fa.id, amt: amt });
+        });
+        if (picked.length && vchTotal > 0) {
+          var sum = round2(picked.reduce(function (s, l) { return s + num(l.amt); }, 0));
+          if (sum !== vchTotal) {
+            var tail = picked[picked.length - 1];
+            tail.amt = Math.max(0, round2(num(tail.amt) + (vchTotal - sum)));
+          }
+        }
+        picked.forEach(function (l) { byId[l.id] = { amt: round2(num(l.amt)), anchorBefore: '' }; });
+      }
+      var projected = {};
+      (this.state.fixedAssets || []).forEach(function (fa) {
+        var c = byId[fa.id];
+        if (!c || !(num(c.amt) > 0)) return;
+        var pf = Object.assign({}, fa);
+        pf.accumDepr = Math.max(0, round2(num(fa.accumDepr) - num(c.amt)));
+        pf.accumDeprBegin = pf.accumDepr;
+        pf.periodUsed = Math.max(0, num(fa.periodUsed || 0) - 1);
+        pf.yearDepr = Math.max(0, round2(num(fa.yearDepr || 0) - num(c.amt)));
+        pf.netValueEnd = Math.max(0, round2(num(fa.original) - num(pf.accumDepr) - num(fa.impairment)));
+        pf.netValueBegin = pf.netValueEnd;
+        if (month && fa.deprMonth && String(fa.deprMonth) === String(month)) {
+          if (c.anchorBefore) pf.deprMonth = String(c.anchorBefore);
+          else if (fa.acqDate) delete pf.deprMonth;
+          else pf.deprMonth = prevMonth(month);
+        }
+        projected[fa.id] = pf;
+      });
+      var live = (this.state.fixedAssets || []).filter(function (fa) {
+        return fa.status !== '清理' && !fa.cleanPeriod;
+      });
+      var cards = [], total = 0, periods = 0;
+      if (last) {
+        live.forEach(function (fa) {
+          var pf = projected[fa.id] || fa;
+          var anchor = self._faAnchorMonth(pf);
+          if (!anchor) return;
+          var n = monthsBetween(anchor, last);
+          if (n <= 0) return;
+          var md = num(self.assetMonthlyDepr(pf));
+          if (md <= 0) return;
+          var amt = Math.round(md * n);
+          if (amt <= 0) return;
+          cards.push({ id: fa.id, code: fa.code, name: fa.name, periods: n, amt: amt, from: anchor, to: last });
+          total += amt;
+          periods += n;
+        });
+      }
+      var byCard = {};
+      cards.forEach(function (c) { byCard[c.id] = c; });
+      var cardSum = 0, over = [];
+      live.forEach(function (fa) {
+        var pf = projected[fa.id] || fa;
+        var c = byCard[fa.id];
+        var acc = num(pf.accumDeprBegin) + (c ? num(c.amt) : 0);
+        if (c && num(c.amt)) {
+          var cap = Math.max(0, num(fa.original) - num(fa.salvage));
+          if (cap > 0 && acc > cap) over.push({ code: fa.code, name: fa.name, acc: acc, cap: cap, by: acc - cap });
+        }
+        cardSum += acc;
+      });
+      var role = this.subjectRole('ACC_DEPR');
+      var code = String((role && role.code) || '1602');
+      var row = (last && this.generalLedger(last) || []).filter(function (x) { return String(x.code) === code; })[0];
+      var ledger = row ? num(row.endCr) - num(row.endDr) : null;
+      var diff = ledger == null ? null : cardSum - ledger;
+      var tol = Math.max(100, live.length * 100);
+      var ok = !over.length && diff != null && Math.abs(diff) <= tol;
+      var msg = !cards.length ? '本期重新计提后无需对齐'
+        : over.length ? '有卡片会超提，需先核对卡片参数'
+        : diff == null ? '总账缺少累计折旧科目，无法对账'
+        : ok ? '可对齐：差额 ' + (diff / 10000).toFixed(2) + ' 元在容差内'
+        : '不可对齐：卡片与总账差 ' + (diff / 10000).toFixed(2) + ' 元，超容差 ' + (tol / 10000).toFixed(2);
+      return {
+        need: cards.length > 0, last: last, cards: cards, total: total, periods: periods, blocked: false,
+        calibration: {
+          ok: ok, need: cards.length > 0, last: last, cards: cards, total: total, periods: periods,
+          cardSum: cardSum, ledger: ledger, diff: diff, tolerance: tol, over: over, msg: msg
+        }
+      };
+    },
     /* 执行对齐（仅由 depreciateMonth 在调用方确认后调用）；返回实际并入基线的金额。
      *
      * 【2026-11-04】补齐台账三件套：netValueBegin / netValueEnd / yearDepr 必须随锚点一起走。
@@ -6169,6 +6526,10 @@
     depreciateMonth: function (month, opts) {
       opts = opts || {};
       if (this.isPeriodClosed(month)) return { ok: false, msg: '该月已结账，请先反结账' };
+      /* 【2026-12-21】计提顺序硬闸门：跳月 / 回头重提旧月都会静默改坏卡片锚点与账面（见
+       * depreciationOrderGuard 注释）。必须放在作废旧凭证（removeVoucher）之前，确保被拒时零副作用。 */
+      var orderBlock = this.depreciationOrderGuard(month);
+      if (orderBlock && orderBlock.ok === false) return orderBlock;
       var self = this;
       // 科目角色解析（单点）：累计折旧 / 折旧费用(管理费用) 随准则取码（5602|6602），卡片可配置覆盖
       var depSubj = this.subjectRole('ACC_DEPR');
@@ -6192,6 +6553,10 @@
               + '如需更正，请在凭证页对该凭证「红字冲销」，或回到源账套处理后重新导入。'
           };
         }
+        /* 【2026-12-21】本月折旧凭证包含已清理资产时禁止重提（否则与清理凭证/1602 不平），
+         * 必须在作废凭证之前拦下，保证被拒零副作用。 */
+        var cleanBlock = this._deprRedoCleanBlock(dupV, month);
+        if (cleanBlock) return { ok: false, code: cleanBlock.code, msg: cleanBlock.msg };
         /* 【2026-11-03】把「重新生成」下沉到本入口（与结转损益同一范式，见 Settle.js:205）。
          * 2026-11-03 起业务凭证禁止手工删除，原先「去凭证页删掉旧凭证再回来点计提」的路已关闭，
          * 必须由这里显式作废：带 system 标记走精确回滚（有 deprLines 用快照，老凭证先由
@@ -6437,7 +6802,7 @@
 
     // 首屏/加载后统一兜底现金流量相关字段，避免 S.state.cashFlowItems / subjectCashFlowMap
     // 为 undefined 导致现金流量初始余额、科目现金流量项目等页面 forEach 崩溃（空白）。
-    // 冷启动(init)与从磁盘加载账本(loadCurrentBookFromDisk)后都必须调用，不能只靠 switchBook。
+    // 冷启动(init)加载账本后必须调用，不能只靠 switchBook。
     ensureCashFlowFields: function () {
       if (!this.state) return;
       if (!Array.isArray(this.state.cashFlowItems) || !this.state.cashFlowItems.length) {
@@ -6620,65 +6985,9 @@
     }
   };
 
-  // ===================== 渲染层字段契约（单一事实源） =====================
-  // 用途：store 输出的字段与渲染层消费字段的契约字典，只定义这一份。
-  // - 审计方直接读 S.__contracts，不再自带拷贝（原专用审计脚本已撤，仓库内只维护这一份），
-  // 消除「审计脚本契约与真实契约脱节」的二次维护问题；
-  // - 渲染层要消费 store 输出的新字段，必须先在此登记（否则审计报缺登记）；
-  // - 改动 store 输出字段 / 渲染层消费字段时，必须同步更新本字典。
-  // 类型标记：num 有限数值 | str 字符串 | obj 对象 | array 数组 | bool 布尔
-  // any 存在即通过（含 null）；后缀 '?' 可缺省（不存在/空跳过）。
-  // 键名：self = 函数自身返回对象；row/group/item = 数组内元素。
-  // 字段来源（渲染层真实消费点）：Report.js renderPl/renderTax/renderBs/renderCf、
-  // Settle.js 增值税设置等。
-  S.__contracts = {
-    generalLedger: { row: { code: 'str', name: 'str', cls: 'str', normal: 'str',
-      obDr: 'num', obCr: 'num', periodDr: 'num', periodCr: 'num',
-      endDr: 'num', endCr: 'num', balance: 'num', dir: 'str',
-      ytdDr: 'num', ytdCr: 'num', ytdBalance: 'num', ytdDir: 'str' } },
-    detailLedger: { self: { subject: 'obj', obDr: 'num', obCr: 'num',
-      periodDr: 'num', periodCr: 'num', endDr: 'num', endCr: 'num',
-      ytdDr: 'num', ytdCr: 'num', rows: 'array' },
-      row: { date: 'str', word: 'str', no: 'any', summary: 'str',
-        dr: 'num', cr: 'num', bal: 'num', dir: 'str',
-        qtyDr: 'num', qtyCr: 'num', entryCode: 'str' } },
-    profitStatement: { self: { totalRevenue: 'num', totalExpense: 'num', netProfit: 'num' },
-      row: { code: 'str', name: 'str', cur: 'num', ytd: 'num' } },
-    taxDetail: { row: { level: 'num', name: 'str', rowNum: 'num', cur: 'num', ytd: 'num', bold: 'bool' } },
-    balanceSheet: { self: { totalAsset: 'num', totalLiability: 'num', totalEquity: 'num', totalAll: 'num', groups: 'obj' },
-      group: { title: 'str', subtotal: 'str', subEnd: 'num', subYear: 'num', items: 'array' },
-      item: { label: 'str', end: 'num', year: 'num' } },
-    cashFlow: { self: { items: 'obj', ytd: 'obj',
-      operating: 'num', investing: 'num', financing: 'num', exchange: 'num', opening: 'num' } },
-    opening: { self: { dr: 'num', cr: 'num', yb: 'num', ytdDr: 'num', ytdCr: 'num' } }
-  };
-  // 契约断言（只校验、不修改数据），挂在全局 S 上供校验脚本与运行期共用；
-  // 运行期字段错位时浏览器 console 也会直接报「[契约错位]」。
-  S.__checkShape = function (ctx, obj, def) {
-    var fails = 0;
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-      if (typeof console !== 'undefined') console.error('[契约错位] ' + ctx + '：输出不是对象');
-      return 1;
-    }
-    for (var f in def) {
-      var want = def[f], v = obj[f];
-      var optional = want.slice(-1) === '?';
-      var t = optional ? want.slice(0, -1) : want;
-      if (v === null || v === undefined) {
-        if (!optional) { fails++; if (typeof console !== 'undefined') console.error('[契约错位] ' + ctx + '：缺少字段 ' + f); }
-        continue;
-      }
-      if (t === 'any') continue;
-      var ok = (t === 'num') ? (typeof v === 'number' && isFinite(v))
-        : (t === 'str') ? (typeof v === 'string')
-        : (t === 'bool') ? (typeof v === 'boolean')
-        : (t === 'obj') ? (typeof v === 'object' && !Array.isArray(v))
-        : (t === 'array') ? Array.isArray(v)
-        : true;
-      if (!ok) { fails++; if (typeof console !== 'undefined') console.error('[契约错位] ' + ctx + '：字段 ' + f + ' 非' + t + '（' + JSON.stringify(v) + '）'); }
-    }
-    return fails;
-  };
+  /* 【2026-12-21 清理】原「渲染层字段契约」字典 S.__contracts / S.__checkShape 已整体移除：
+     其唯一消费者（原专用审计脚本）早已不在仓库，全仓检索零调用；留着只会让维护者误以为
+     字段契约还有一处权威定义。渲染层字段的正确性由各页渲染函数与对应 verify 脚本各自守住。 */
 
   // 暴露（兼容旧全局脚本：app.js 等仍依赖 global.S）
   global.S = S;

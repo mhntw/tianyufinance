@@ -131,25 +131,37 @@ if (!BOOK) {
   const base = cardSum();
   console.log('  基线卡片累计合计 ' + base.toFixed(2) + '，卡片 ' + (S.state.fixedAssets || []).length + ' 张');
 
-  /* 真实账套 2026-09 可能已有随账套导入的折旧凭证（金蝶每月一张）：
-   *   · 有 → 验证「导入折旧凭证禁删、可红冲」（方案 B 的落地形态）
-   *   · 无 → 计提后验证「人工删除被拒 + 重新计提结果一致」 */
-  const existedB = S._deprVoucherOf('2026-09');
+  /* 真实账套可能已有折旧凭证（金蝶每月一张，或本系统重新计提过）：
+   * 2026-12 起计提顺序守卫只允许重提账上最新一期，故目标月取「账上最后一期折旧凭证所在月」，
+   * 没有折旧凭证时才退回 2026-09。
+   *   · 最新一期是导入凭证 → 验证「导入折旧凭证禁删、可红冲」（方案 B 的落地形态）
+   *   · 最新一期是本系统生成 → 验证「人工删除被拒 + 重新计提结果一致」 */
+  const bMonth = S._lastDeprVoucherMonth() || '2026-09';
+  const existedB = S._deprVoucherOf(bMonth);
+  var bOldCr = 0;
+  if (existedB) {
+    var mB = S._accDeprMatcher();
+    (existedB.entries || []).forEach(function (e) { if (mB.test(e)) bOldCr += num(e.cr); });
+  }
   if (existedB && !S._assetRefOf(existedB) && existedB.kind !== S.VOUCHER_KINDS.DEPR) {
-    ck(true, 'B1 2026-09 已存在导入折旧凭证 ' + ((existedB.word || '记') + '-' + existedB.no));
+    ck(true, 'B1 ' + bMonth + ' 已存在导入折旧凭证 ' + ((existedB.word || '记') + '-' + existedB.no));
     const rImpDel = S.removeVoucher(existedB.id);
     ck(rImpDel.ok === false && /不能直接删除/.test(rImpDel.msg || ''),
       'B2 导入折旧凭证不可手工删除：' + (rImpDel.msg || ''));
     ck(vById(existedB.id).deleted !== 'y', 'B3 删除被拒后该凭证仍在账上');
-    const rImpRev = S.reverseVoucher(existedB.id, { month: '2026-10' });
+    const rImpRev = S.reverseVoucher(existedB.id, { month: addMonths(bMonth, 1) });
     ck(rImpRev.ok === true, 'B4 导入折旧凭证可红冲（留痕更正）' + (rImpRev.ok ? '' : '（' + (rImpRev.msg || '') + '）'));
   } else {
-    const rB = S.depreciateMonth('2026-09');
-    ck(rB.ok === true, 'B1 计提 2026-09 成功' + (rB.ok ? '' : '（' + (rB.msg || '') + '）'));
+    const rB = S.depreciateMonth(bMonth);
+    ck(rB.ok === true, 'B1 计提 ' + bMonth + ' 成功' + (rB.ok ? '' : '（' + (rB.msg || '') + '）'));
     if (rB.ok) {
       const after = cardSum();
       const total = r2(rB.total);
-      ck(Math.abs(after - base - total) < 0.02, 'B2 卡片合计 ' + after.toFixed(2) + ' = 基线 + 本期折旧 ' + total.toFixed(2));
+      // 该月原本无凭证：+本期折旧；原本已有凭证（重新计提）：先回滚旧凭证再记新凭证，净变化 = 新 − 旧
+      const expDelta = r2(total - bOldCr);
+      ck(Math.abs(after - base - expDelta) < 0.02,
+        'B2 卡片合计 ' + after.toFixed(2) + ' = 基线' + (bOldCr ? ' + 新凭证 ' + total.toFixed(2) + ' - 原凭证 ' + r2(bOldCr).toFixed(2) : ' + 本期折旧 ' + total.toFixed(2))
+        + '（实际变化 ' + r2(after - base).toFixed(2) + '）');
       const vnoB = (rB.voucher.word || '记') + '-' + rB.voucher.no;
       ck(S.state.fixedAssets.filter((f) => f.deprVoucher === vnoB).length === rB.count,
         'B3 ' + rB.count + ' 张卡片引用新凭证 ' + vnoB);
@@ -158,7 +170,7 @@ if (!BOOK) {
       ck(rBDel.ok === false, 'B4 人工删除折旧凭证被拒：' + (rBDel.msg || ''));
       ck(Math.abs(cardSum() - after) < 0.02, 'B5 被拒后卡片合计仍为 ' + cardSum().toFixed(2));
 
-      const rBAgain = S.depreciateMonth('2026-09');
+      const rBAgain = S.depreciateMonth(bMonth);
       ck(rBAgain.ok === true, 'B6 重新计提成功' + (rBAgain.ok ? '' : '（' + (rBAgain.msg || '') + '）'));
       ck(Math.abs(cardSum() - after) < 0.02, 'B7 重算后卡片合计与首次一致 ' + cardSum().toFixed(2));
       ck(S.state.fixedAssets.filter((f) => f.deprVoucherId === rBAgain.voucher.id).length === rBAgain.count,
@@ -220,10 +232,11 @@ S.state.fixedAssets = [{
 }];
 S._glCache = {};
 const fa7 = S.state.fixedAssets[0];
-S.cleanFixedAsset('fa7', '2026-03');
-ck(fa7.status === '清理' && fa7.cleanPeriod === '2026-03', 'D1 卡片置为「清理」，清理期间 2026-03');
+// fa7 锚点 = 2026-01 + 已提 1 期 = 2026-02；清理顺序守卫要求清理月不晚于已计提月（当月减少当月照提）
+S.cleanFixedAsset('fa7', '2026-02');
+ck(fa7.status === '清理' && fa7.cleanPeriod === '2026-02', 'D1 卡片置为「清理」，清理期间 2026-02');
 
-const rGen = S.genCleanVoucher(['fa7'], '2026-03');
+const rGen = S.genCleanVoucher(['fa7'], '2026-02');
 ck(rGen.ok === true, 'D2 生成清理凭证成功' + (rGen.ok ? '' : '（' + (rGen.msg || '') + '）'));
 if (rGen.ok) {
   const cvno = (rGen.voucher.word || '记') + '-' + rGen.voucher.no;
@@ -236,7 +249,7 @@ if (rGen.ok) {
     'D4 直接删清理凭证被拒，并指引「取消清理」：' + (rDelC.msg || ''));
   ck(fa7.status === '清理', 'D5 被拒后卡片仍为「清理」');
   ck(fa7.cleanVoucher === cvno, 'D6 cleanVoucher 未被清空');
-  ck(fa7.cleanPeriod === '2026-03', 'D7 cleanPeriod 未被清空');
+  ck(fa7.cleanPeriod === '2026-02', 'D7 cleanPeriod 未被清空');
   ck(num(fa7.periodUsed) === puBefore, 'D8 已折旧期间数不变（' + puBefore + '，漏提期间不自动补提）');
   ck(vById(rGen.voucher.id).deleted !== 'y', 'D9 凭证仍在账上（未被软删）');
   const rCancelD = S.cancelCleanFixedAsset('fa7');
@@ -254,8 +267,10 @@ if (rGen.ok) {
   ck(/cancelCleanFixedAsset/.test(inlineClean.slice(0, 1800)), 'D16 行内清理生成失败时回滚标记（不留悬空状态）');
   // 注：批量清理 / 关联购入凭证 / 解除关联 / 补生成清理凭证 已于 2026-10-28 从「更多」菜单移除（低频维护工具，意义不大）；
   // 删除守卫仍保留行内清理一步式（D5~D14 的取消清理路径），故此处仅校验行内逻辑，不再校验已删除的批量清理分支及菜单排序。
-  const genBtn = assetSrc.slice(assetSrc.indexOf('btnAssetGenVoucher'));
-  ck(/aChk:checked/.test(genBtn.slice(0, 800)) && /与勾选无关/.test(genBtn.slice(0, 1800)),
+  const genBtnStart = assetSrc.indexOf('btnAssetGenVoucher');
+  const genBtnEnd = assetSrc.indexOf('// 上一页/下一页', genBtnStart);
+  const genBtn = assetSrc.slice(genBtnStart, genBtnEnd > genBtnStart ? genBtnEnd : genBtnStart + 4000);
+  ck(/aChk:checked/.test(genBtn.slice(0, 800)) && /与勾选无关/.test(genBtn),
     'D19 计提折旧在「有勾选」时会告知范围与勾选无关（防误以为只提勾选的资产）');
 }
 
@@ -305,9 +320,10 @@ S.state.fixedAssets = [{
   depFeeAcct: '540102', accDeprAcct: '1602'
 }];
 S._glCache = {};
-S.cleanFixedAsset('faF', '2026-03');
-const rF = S.genCleanVoucher(['faF'], '2026-03');
-ck(rF.ok === true, 'F1 清理并生成凭证成功');
+// faF 锚点 = 2026-01 + 已提 1 期 = 2026-02；清理月用锚点月（顺序守卫口径）
+S.cleanFixedAsset('faF', '2026-02');
+const rF = S.genCleanVoucher(['faF'], '2026-02');
+ck(rF.ok === true, 'F1 清理并生成凭证成功' + (rF.ok ? '' : '（' + (rF.msg || '') + '）'));
 const fvno = (rF.voucher.word || '记') + '-' + rF.voucher.no;
 ck(S.state.fixedAssets[0].cleanVoucher === fvno, 'F2 卡片带清理凭证 ' + fvno);
 
@@ -322,17 +338,18 @@ ck(!!(vF && vF.deleted === 'y'), 'F7 清理凭证为软删（可在回收站还�
 
 // 无凭证的历史遗留清理态 → 直接恢复状态，不涉及凭证
 faF.status = '清理';
-faF.cleanPeriod = '2026-03';
+faF.cleanPeriod = '2026-02';
 delete faF.cleanVoucher;
+delete faF.cleanVoucherId;
 const rCancel2 = S.cancelCleanFixedAsset('faF');
 ck(rCancel2.ok === true && !rCancel2.removedVoucher, 'F8 无凭证的历史遗留清理态：直接恢复，不动凭证');
 ck(faF.status === '正常' && !faF.cleanPeriod, 'F9 状态与清理期间已恢复');
 
 // F11~F12 失败分支：清理月份已结账 → 取消清理被拦，且卡片不被改成一半（原子性）
-S.cleanFixedAsset('faF', '2026-04');
-const rF3 = S.genCleanVoucher(['faF'], '2026-04');
-ck(rF3.ok === true, 'F11 重新生成清理凭证（2026-04）成功');
-S.state.closedPeriods = ['2026-04'];
+S.cleanFixedAsset('faF', '2026-02');
+const rF3 = S.genCleanVoucher(['faF'], '2026-02');
+ck(rF3.ok === true, 'F11 重新生成清理凭证（2026-02）成功');
+S.state.closedPeriods = ['2026-02'];
 const rCancel3 = S.cancelCleanFixedAsset('faF');
 ck(rCancel3.ok === false && /^无法取消清理：/.test(rCancel3.msg || ''),
   'F12 已结账时取消清理被拦，提示带场景前缀：' + (rCancel3.msg || ''));
@@ -463,12 +480,19 @@ function cleanOne(id, month) {
   S.cleanFixedAsset(id, month);
   return S.genCleanVoucher([id], month);
 }
+/* 2026-12-21 清理顺序守卫：合法清理要求卡片已计提到清理月（锚点 = 清理月；
+ * 当月减少当月照提）。H 组只测凭证回滚/同号匹配，这里把锚点钉到清理月。 */
+function cleanAtAnchor(id, month) {
+  var f = faById(id);
+  if (f) f.deprMonth = month;
+  return cleanOne(id, month);
+}
 function faById(id) { return S.state.fixedAssets.filter(function (f) { return f.id === id; })[0]; }
 function vAlive(id) { return S.state.vouchers.some(function (v) { return v.id === id && v.deleted !== 'y'; }); }
 
 cleanSetup();
-const cA = cleanOne('faA', '2026-01');   // 记-1
-const cB = cleanOne('faB', '2026-03');   // 记-1（同号）
+const cA = cleanAtAnchor('faA', '2026-01');   // 记-1
+const cB = cleanAtAnchor('faB', '2026-03');   // 记-1（同号）
 ck(cA.ok && cB.ok, 'H1 两卡分别在 1 月 / 3 月清理并生成凭证（都为 记-1）');
 ck(faById('faA').cleanVoucherId === cA.voucher.id && faById('faB').cleanVoucherId === cB.voucher.id,
   'H2 卡片各存含月份的清理凭证 id');
@@ -482,8 +506,8 @@ ck(S.restoreVoucher(cB.voucher.id).ok === false, 'H6 未被删除的清理凭证
 
 // 反向布置：乙 1 月清理、甲 3 月清理，取消甲的清理不应删到乙的凭证
 cleanSetup();
-const cB2 = cleanOne('faB', '2026-01');  // 记-1 @2026-01
-const cA2 = cleanOne('faA', '2026-03');  // 记-1 @2026-03
+const cB2 = cleanAtAnchor('faB', '2026-01');  // 记-1 @2026-01
+const cA2 = cleanAtAnchor('faA', '2026-03');  // 记-1 @2026-03
 ck(cB2.ok && cA2.ok, 'H7 反向布置：乙 1 月、甲 3 月（同为 记-1）');
 const rcH = S.cancelCleanFixedAsset('faA');
 ck(rcH && rcH.ok !== false, 'H8 取消甲的清理成功');
@@ -494,8 +518,8 @@ ck(faById('faB').status === '清理', 'H12 乙仍为「清理」（未被同号�
 
 // 老数据兼容：抹掉 id 模拟 2026-11-02 之前的账套，靠「字号 + 清理期间月份」兜底
 cleanSetup();
-const oA = cleanOne('faA', '2026-01');
-const oB = cleanOne('faB', '2026-03');
+const oA = cleanAtAnchor('faA', '2026-01');
+const oB = cleanAtAnchor('faB', '2026-03');
 S.state.fixedAssets.forEach(function (fa) { delete fa.cleanVoucherId; });
 const rDelOld = S.removeVoucher(oB.voucher.id);
 ck(rDelOld.ok === false, 'H13 老数据（无 id）删清理凭证同样被拒：' + (rDelOld.msg || ''));
@@ -546,6 +570,8 @@ ck(S.reverseVoucher(gd.voucher.id, { month: '2026-03' }).ok === false,
 
 // 清理凭证同理
 guardSetup();
+// 清理顺序守卫（2026-12-21）：合法清理要求锚点 = 清理月，这里让卡片已计提到 2026-04
+S.state.fixedAssets[0].deprMonth = '2026-04';
 S.cleanFixedAsset('faI', '2026-04');
 const gc = S.genCleanVoucher(['faI'], '2026-04');  // 记-1 @2026-04（清理）
 const gOrd2 = ordinaryVoucher('2026-05-05');       // 记-1 @2026-05（普通）
@@ -637,9 +663,124 @@ cleanSetup();
   faA.deprMonth = '2026-03';
   faA.accumDepr = 1400;
   ck(S.assetCleanLag(faA) === null, 'K4 对齐后不再判定为落后');
+  /* 合法清理还要求「当月减少当月照提」：要在 2026-04 清理，卡片必须先计提到 2026-04。
+     这里把锚点推进到 2026-04（模拟 4 月折旧 100 已计提，累计 1500）。 */
+  faA.deprMonth = '2026-04';
+  faA.accumDepr = 1500;
   const rOk = S.genCleanVoucher(['faA'], '2026-04');
   ck(rOk.ok === true, 'K5 对齐后正常生成清理凭证' + (rOk.ok ? '' : '（' + (rOk.msg || '') + '）'));
   ck(faById('faA').cleanVoucherId === (rOk.voucher && rOk.voucher.id), 'K6 清理凭证引用仍按 id 记录');
+}
+
+/* ============ L. 清理顺序守卫（2026-12-21） ============
+ * 清理的合法顺序：先把卡片计提到清理月（当月减少当月照提），再在同一月清理并生成清理凭证。
+ * 会被拦下的四类越序操作：
+ *   ① 回溯清理（清理月早于卡片锚点）→ 会把锚点之后期间的折旧提前转出；
+ *   ② 未计提先清理（清理月晚于锚点且有应提折旧）→ 清理后当月计提跳过该卡，整月漏提；
+ *   ③ 后续期间已计提后再取消清理 → 卡片基准落后后续期间，下一期校准卡死；
+ *   ④ 清理后重提「含该卡折旧」的月份 → 清理凭证按含该月折旧转出，重提会剔除该月导致 1602 不平。
+ * 同时保留反向回归：后续尚未计提时取消清理仍可用（否则误清理无法挽回）。 */
+console.log('\n=== L. 清理顺序守卫：回溯 / 未计提先清理 / 后续计提后取消 / 清理后重提 ===');
+function cleanOrderSetup() {
+  S.state = {};
+  S.normalizeState();
+  S.state.subjects = [
+    { code: '1601', name: '固定资产', cls: 'asset', normal: 'dr', level: 0, enabled: true },
+    { code: '1602', name: '累计折旧', cls: 'asset', normal: 'cr', level: 0, enabled: true },
+    { code: '1606', name: '固定资产清理', cls: 'asset', normal: 'dr', level: 0, enabled: true },
+    { code: '6602', name: '管理费用', cls: 'expense', normal: 'dr', level: 0, enabled: true },
+    { code: '540102', name: '折旧', cls: 'expense', normal: 'dr', level: 0, enabled: true }
+  ];
+  S.state.company = Object.assign({}, S.state.company, { startMonth: '2026-01', bookkeeper: '测试' });
+  S.state.closedPeriods = [];
+  S.state.vouchers = [];
+  S.state.fixedAssets = [
+    { id: 'faL1', code: 'L1', name: '一号设备', acqDate: '2026-01-01', status: '正常',
+      original: 12000, salvage: 0, life: 10, periodUsed: 0, accumDepr: 0, accumDeprBegin: 0,
+      depFeeAcct: '540102', accDeprAcct: '1602', assetAcct: '1601', cleanAcct: '1606' },
+    { id: 'faL2', code: 'L2', name: '二号设备', acqDate: '2026-01-01', status: '正常',
+      original: 24000, salvage: 0, life: 10, periodUsed: 0, accumDepr: 0, accumDeprBegin: 0,
+      depFeeAcct: '540102', accDeprAcct: '1602', assetAcct: '1601', cleanAcct: '1606' }
+  ];
+  S._glCache = {};
+}
+cleanOrderSetup();
+{
+  var fL = faById('faL1');
+  fL.deprMonth = '2026-03';
+  fL.accumDepr = 300;
+  fL.accumDeprBegin = 300;
+  fL.periodUsed = 2;
+
+  // 回溯清理：清理月 2026-02 早于卡片锚点 2026-03
+  S.cleanFixedAsset('faL1', '2026-02');
+  var vBefore = S.state.vouchers.length;
+  var rPast = S.genCleanVoucher(['faL1'], '2026-02');
+  ck(rPast.ok === false && /早于卡片已计提到 2026-03/.test(rPast.msg || ''),
+    'L1 回溯清理被拦（清理月早于锚点）：' + (rPast.msg || ''));
+  ck(S.state.vouchers.length === vBefore && !faById('faL1').cleanVoucherId,
+    'L2 回溯清理被拒零副作用（不新增凭证、卡片不记凭证号）');
+
+  // 未计提先清理：清理月 2026-04 晚于锚点 2026-03，且 2026-04 仍有应提折旧
+  S.cleanFixedAsset('faL1', '2026-04');
+  var vBefore2 = S.state.vouchers.length;
+  var rAhead = S.genCleanVoucher(['faL1'], '2026-04');
+  ck(rAhead.ok === false && /还有未计提的折旧（2026-04）/.test(rAhead.msg || ''),
+    'L3 未计提先清理被拦（提示缺 2026-04）：' + (rAhead.msg || ''));
+  ck(S.state.vouchers.length === vBefore2 && !faById('faL1').cleanVoucherId,
+    'L4 未计提先清理被拒零副作用');
+}
+cleanOrderSetup();
+{
+  var dFeb = S.depreciateMonth('2026-02');
+  ck(dFeb.ok === true, 'L5 2026-02 首次计提成功（两张卡）' + (dFeb.ok ? '' : '（' + (dFeb.msg || '') + '）'));
+  // 2026-02 已计提（锚点=2026-02）→ 同月清理合法（当月减少当月照提）
+  S.cleanFixedAsset('faL1', '2026-02');
+  var gFeb = S.genCleanVoucher(['faL1'], '2026-02');
+  ck(gFeb.ok === true, 'L6 已计提到 2026-02 后同月清理成功' + (gFeb.ok ? '' : '（' + (gFeb.msg || '') + '）'));
+  ck(faById('faL1').status === '清理' && !!faById('faL1').cleanVoucherId, 'L7 清理卡片记凭证 id');
+  var gvId = gFeb.voucher && gFeb.voucher.id;
+
+  var dMar = S.depreciateMonth('2026-03');
+  ck(dMar.ok === true, 'L8 清理后继续计提 2026-03（仅存活卡计提）' + (dMar.ok ? '' : '（' + (dMar.msg || '') + '）'));
+  ck(num(faById('faL2').accumDepr) === 400 && faById('faL2').deprMonth === '2026-03',
+    'L9 存活卡 2026-03 正常计提 200（累计 400）');
+  ck(num(faById('faL1').accumDepr) === 100 && faById('faL1').status === '清理',
+    'L10 已清理卡未被 2026-03 计提波及（仍 100）');
+  var rcBlock = S.cancelCleanFixedAsset('faL1');
+  ck(rcBlock.ok === false && /只支持在后续期间计提之前取消清理/.test(rcBlock.msg || ''),
+    'L11 后续期间已计提后取消清理被拦：' + (rcBlock.msg || ''));
+  ck(faById('faL1').status === '清理' && !!faById('faL1').cleanVoucherId && vAlive(gvId),
+    'L12 取消清理被拒后卡片与清理凭证保持原状（不做一半）');
+}
+cleanOrderSetup();
+{
+  var dFeb2 = S.depreciateMonth('2026-02');
+  ck(dFeb2.ok === true, 'L13 2026-02 计提成功（两卡均入凭证）');
+  var vFebId = dFeb2.voucher && dFeb2.voucher.id;
+  S.cleanFixedAsset('faL1', '2026-02');
+  var gFeb2 = S.genCleanVoucher(['faL1'], '2026-02');
+  ck(gFeb2.ok === true, 'L14 2026-02 同月清理成功');
+  var redoPrev = S.depreciationRedoAlignPreview('2026-02');
+  ck(redoPrev.blocked === true && redoPrev.code === 'cleanConflict' && /已清理资产/.test(redoPrev.msg || ''),
+    'L15 重提预览被拦（本月折旧凭证含已清理资产）');
+  var redo = S.depreciateMonth('2026-02');
+  ck(redo.ok === false && redo.code === 'cleanConflict' && /已清理资产/.test(redo.msg || ''),
+    'L16 重提被硬闸门拦下：' + (redo.msg || ''));
+  ck(vById(vFebId).deleted !== 'y' && vById(vFebId).businessDeleted !== 'y',
+    'L17 被拦后原折旧凭证仍在账上（未作废、卡片未回滚）');
+  ck(num(faById('faL1').accumDepr) === 100 && num(faById('faL1').periodUsed) === 1
+    && faById('faL1').status === '清理',
+    'L18 被拦后卡片金额/期数/状态分毫未动');
+  // 反向回归：后续尚未计提（lastDepr == cleanMonth）→ 仍可取消清理，撤销后可正常重提
+  var rcOk = S.cancelCleanFixedAsset('faL1');
+  ck(rcOk.ok === true && faById('faL1').status === '正常',
+    'L19 后续尚未计提时取消清理仍可用' + (rcOk.ok ? '' : '（' + (rcOk.msg || '') + '）'));
+  var redoOk = S.depreciateMonth('2026-02');
+  ck(redoOk.ok === true, 'L20 取消清理后可正常重新计提 2026-02' + (redoOk.ok ? '' : '（' + (redoOk.msg || '') + '）'));
+  ck(num(faById('faL1').accumDepr) === 100 && num(faById('faL1').periodUsed) === 1
+    && num(faById('faL2').accumDepr) === 200,
+    'L21 重提后两卡仍各为 100 / 200（不重复入账）');
 }
 
 console.log('\n' + (bad ? '\u2717 \u6709 ' + bad + ' \u9879\u672a\u901a\u8fc7' : '\u2713 \u5168\u90e8\u901a\u8fc7'));

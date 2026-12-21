@@ -142,17 +142,25 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
     if (cap > 0 && v > cap) v = cap;
     return v;
   }
+  // 卡片弹窗「本年已折旧」展示值（2026-12-21）：截至锚点月所在年度的年初至今滚增，
+  // 与折旧报表「本年折旧额」（_assetDeprRows）同一口径。卡片存值可能来自导入/回退而缺期
+  // （实测绅蓝 18 张、添钰 10 张），这里只影响展示、不回写账套；锚点或月折旧额缺失时退回存值。
+  function _yearDeprAt(fa, month, md) {
+    if (!fa || !month || !md) return num(fa && fa.yearDepr);
+    var y = String(month).slice(0, 4);
+    return Math.max(0, _accumDeprAt(fa, month, md) - _accumDeprAt(fa, _addMonths(y + '-01', -1), md));
+  }
 
-  /* 清理前的「折旧基准落后」判定（2026-11-04：由「只提示」改为**阻断**）。
-   * 判定与文案的唯一实现在 store.assetCleanLag —— 页面与 genCleanVoucher 共用同一套口径，
-   * 避免「确认框说差 100、实际生成时按另一套算法」的分叉。
-   * 返回 '' = 可以清理；非空 = 必须先到「计提折旧」完成基准对齐（那里会经「校准」确认），
-   * 否则按锚点值转出累计折旧，锚点之后已提的那几期会残留在总账 1602 上。
+  /* 清理前的「折旧基准落后 / 清理期间顺序」判定（阻断）——唯一实现在 store.assetCleanLag：
+   *   ① 锚点落后账上最后一期（2026-11-04 起阻断）；
+   *   ② 清理月早于卡片锚点（回溯清理会把后续期间折旧提前转出）或清理月之前还有未计提折旧
+   *      （先清理后计提会整月漏提）——2026-12-21 起同样阻断。
+   * 页面与 genCleanVoucher 共用同一口径，避免「确认框说能清、实际生成时被拒」的分叉。
    * 独立成函数而非内联：link-clean 分支有静态契约（verify_asset_depr_rollback 的 D16
    *   要求在分支前若干字符内看到 cancelCleanFixedAsset），内联会把窗口撑破。 */
-  function _cleanLagTip(fa) {
+  function _cleanLagTip(fa, month) {
     if (!fa || typeof S.assetCleanLag !== 'function') return '';
-    var lag = S.assetCleanLag(fa);
+    var lag = S.assetCleanLag(fa, month);
     return lag ? lag.msg : '';
   }
 
@@ -726,6 +734,10 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
   //   用户极易形成同样预期 —— 因此仅在【有勾选】时弹确认明确告知范围，不勾选则直接执行（日常不打扰）。
   $('btnAssetGenVoucher').addEventListener('click', async function () {
     var month = _assetPeriod();
+    /* 【2026-12-21】顺序闸门与 store 同一实现：跳月 / 回头重提旧月在作废凭证前直接拒绝，
+       避免"点下去才提示、旧凭证已被作废"的中间态。 */
+    var orderGuard = typeof S.depreciationOrderGuard === 'function' ? S.depreciationOrderGuard(month) : null;
+    if (orderGuard && orderGuard.ok === false) return showToast(orderGuard.msg, 'error');
     var checked = Array.prototype.slice.call(document.querySelectorAll('.aChk:checked'));
     /* 【2026-11-03】本期已计提：不直接拒绝，而是确认「作废并重新计提」。
      * 业务凭证已在凭证页禁止手工删除，原先「删旧凭证再回来提」的路已关闭，出口只剩这里。
@@ -736,27 +748,78 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
        避免页面自己算一套口径 —— 那种分叉正是「页面说能提、store 说不能」的温床。 */
     var alignNeed = !existed && typeof S.depreciationAlignPreview === 'function'
       ? !!S.depreciationAlignPreview(month).need : false;
+    var r = null;
+    var redoPreconfirmed = false;
     if (existed) {
-      if (!(await H.confirmAsync(
-        '本期（' + month + '）已存在折旧凭证 ' + existed + '。\n\n' +
-        '继续将【作废】该凭证，并按最新卡片数据重新计提（同一期间不会重复入账）。\n\n' +
-        '是否重新计提？', { title: '重新计提折旧' }))) return;
-    } else if (!alignNeed && checked.length) {
-      var total = (S.state.fixedAssets || []).length;
-      if (!(await H.confirmAsync(
-        '「计提折旧」按期间对全部应计提折旧的资产进行，与勾选无关（勾选不参与筛选）。\n\n' +
-        '本账套共 ' + total + ' 张卡片，系统会自动跳过已清理、已提满、本月已计提的资产。\n\n' +
-        '是否继续计提 ' + month + ' 的折旧？', { title: '计提折旧范围' }))) return;
+      /* 【2026-12-21】重新计提前先只读预检「作废本期凭证后是否需要对齐」。
+         原流程先调 depreciateMonth，store 内部已作废凭证并回滚卡片，再弹对齐确认；
+         用户点取消时只挡住后续计提，作废/回滚已经发生，页面却提示「未对齐，也未计提」。
+         实测绅蓝之星 2026-11：19 张卡 / 80 期 / 61,592.17 元。这里把确认提前到作废之前，
+         取消则零副作用；确认后才以 align:true 一次走完。 */
+      var redo = typeof S.depreciationRedoAlignPreview === 'function'
+        ? S.depreciationRedoAlignPreview(month) : null;
+      if (redo && redo.blocked) {
+        showToast(redo.msg || '该月折旧凭证不能重新计提', 'error');
+        return;
+      }
+      if (redo && redo.need) {
+        var rpv = redo;
+        var rcards = rpv.cards || [];
+        var rto = rpv.last || '?';
+        var rfromGroups = {};
+        rcards.forEach(function (c) {
+          var f = c.from || '?';
+          rfromGroups[f] = (rfromGroups[f] || 0) + 1;
+        });
+        var rfromDesc = Object.keys(rfromGroups).sort().map(function (f) {
+          return rfromGroups[f] + ' 张从 ' + f;
+        }).join('，');
+        var rcal = rpv.calibration || null;
+        if (rcal && rcal.ok === false) {
+          showToast('折旧基准无法自动对齐：' + (rcal.msg || '') + '。未作废凭证、未修改卡片。', 'error');
+          return;
+        }
+        var rcalLine = (rcal && rcal.ledger != null)
+          ? '核对（对齐到 ' + rto + ' 后、重提 ' + month + ' 前）：校准后卡片累计 ' + money(rcal.cardSum)
+            + ' 元，总账「累计折旧」在 ' + rcal.last + ' 的期末 ' + money(rcal.ledger)
+            + ' 元，差 ' + money(rcal.diff) + ' 元（容差 ' + money(rcal.tolerance) + '）。\n\n'
+          : '';
+        var okRedo = await H.confirmAsync(
+          '本期（' + month + '）已存在折旧凭证 ' + existed + '。\n\n' +
+          '继续将【作废】该凭证，并把 ' + rcards.length + ' 张卡片中账上已计提、但卡片基准尚未并入的 '
+          + (rpv.periods || 0) + ' 期（' + money(rpv.total || 0) + ' 元）并入卡片基准，再按最新卡片数据重新计提 '
+          + month + ' 折旧。\n' +
+          '各卡基准统一推进到 ' + rto + '（' + rfromDesc + '）。\n\n' +
+          rcalLine +
+          '是否重新计提并对齐折旧基准？', { title: '重新计提并对齐折旧基准' });
+        if (!okRedo) return showToast('已取消：未作废凭证，未修改卡片，也未计提', 'warn');
+        r = S.depreciateMonth(month, { align: true });
+        redoPreconfirmed = true;
+      } else {
+        if (!(await H.confirmAsync(
+          '本期（' + month + '）已存在折旧凭证 ' + existed + '。\n\n' +
+          '继续将【作废】该凭证，并按最新卡片数据重新计提（同一期间不会重复入账）。\n\n' +
+          '是否重新计提？', { title: '重新计提折旧' }))) return;
+        r = S.depreciateMonth(month);
+      }
+    } else {
+      if (!alignNeed && checked.length) {
+        var total = (S.state.fixedAssets || []).length;
+        if (!(await H.confirmAsync(
+          '「计提折旧」按期间对全部应计提折旧的资产进行，与勾选无关（勾选不参与筛选）。\n\n' +
+          '本账套共 ' + total + ' 张卡片，系统会自动跳过已清理、已提满、本月已计提的资产。\n\n' +
+          '是否继续计提 ' + month + ' 的折旧？', { title: '计提折旧范围' }))) return;
+      }
+      r = S.depreciateMonth(month);
     }
-    var r = S.depreciateMonth(month);
     /* 【2026-11-03】锚点对齐：卡片累计折旧存的是「锚点月末余额」。若账上已有更晚期间的折旧凭证
        （补提 / 导入 / 手工模板），而卡片锚点仍停在更早月份，直接计提会把这些中间期永久少掉，
        故 store 拒绝并返回 needAlign —— 这里必须给出确认出口，否则用户只看到红字提示、无路可走。
        实测绅蓝之星 2026-10：19 张卡 / 61 期 / 46,824.80 元。
        对齐只改卡片基准（accumDeprBegin / periodUsed / deprMonth），不新增也不修改任何凭证。
-       注意：needAlign 与「本期已有凭证」互斥（有凭证时 last ≥ 本期，preview 必然 need=false），
-       所以走到这里时本期一定还没有折旧凭证，不存在"已作废旧凭证又取消"的中间态。 */
-    if (!r.ok && r.needAlign) {
+       【2026-12-21】「本期已有凭证」的场景已由上方 depreciationRedoAlignPreview 在作废前确认过，
+       不再走这里的二次确认；只有「本期无凭证」的普通计提才会到这里。 */
+    if (!redoPreconfirmed && !r.ok && r.needAlign) {
       var pv = r.preview || {};
       var cards = pv.cards || [];
       var from = (cards[0] && cards[0].from) || '?';
@@ -810,24 +873,26 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
       var cf = S.state.fixedAssets.filter(function (x) { return x.id === cid; })[0];
       if (!cf) return;
       var cm = _assetPeriod();
-      // 折旧基准落后 → 直接阻断（详见 store.assetCleanLag）：不标记、不生成，卡片保持原状
-      var cleanLagTip = _cleanLagTip(cf);
+      // 折旧基准落后 / 清理期间顺序不符（回溯或未计提到清理月）→ 直接阻断：
+      // 不标记、不生成，卡片保持原状（详见 store.assetCleanLag）
+      var cleanLagTip = _cleanLagTip(cf, cm);
       if (cleanLagTip) return showToast('无法清理：' + cleanLagTip, 'error');
       if (!(await H.confirmAsync('确认清理「' + cf.name + '」？\n清理期间：' + cm +
         '\n\n将同时生成清理凭证：借 固定资产清理/累计折旧，贷 固定资产。' +
         '\n注意：该凭证只转出账面价值，处置收入、清理费用与净损益结转需另行手工处理。' +
         '\n\n清理后该卡片会移入「显示已清理资产」视图（列表上方勾选可查看），不再计提折旧；' +
-        '如需撤销，删除该清理凭证即可，卡片会自动恢复为正常。', { title: '清理资产' }))) return;
+        '如需撤销，请点该卡片的「取消清理」，系统会同时作废清理凭证并恢复卡片为正常。', { title: '清理资产' }))) return;
       S.cleanFixedAsset(cid, cm);
       var gv = S.genCleanVoucher([cid], cm);
       if (!gv.ok) {
-        S.cancelCleanFixedAsset(cid); // 生成失败 → 回滚标记，不留「已清理但无凭证」的悬空状态
+        // 生成失败 → 回滚刚落的标记（带 rollback，不触发"取消清理"的后续期间拦截）
+        S.cancelCleanFixedAsset(cid, { rollback: true });
         renderAssets(); syncAll();
         return showToast('清理未完成：' + gv.msg, 'error');
       }
       var gvNo = (gv.voucher.word || '记') + '-' + gv.voucher.no;
       renderAssets(); syncAll();
-      showToast('已清理并生成凭证 ' + gvNo + '：' + cf.name + '（卡片已归入「显示已清理资产」，删除该凭证可撤销）');
+      showToast('已清理并生成凭证 ' + gvNo + '：' + cf.name + '（卡片已归入「显示已清理资产」，点「取消清理」可撤销）');
     } else if (e.target.classList.contains('link-unclean')) {
       // 取消清理 = 撤销整个处置动作：若该卡片已生成清理凭证，会连同凭证一起删除（账务回退）。
       // 这是会动账的操作，故先在弹窗里说清"要删哪张凭证"再执行（凭证为软删，可在回收站还原）。
@@ -951,7 +1016,15 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
     $('aLife').value = fa ? Math.round(fa.life * 12) : 60;
     $('aPeriodUsed').value = fa ? (fa.periodUsed || 0) : 0;
     $('aAccumDeprBegin').value = fa ? U.yuan(num(fa.accumDeprBegin)) : 0;   // 元域输入框
-    $('aYearDepr').value = fa ? U.yuan(num(fa.yearDepr)) : 0;               // 元域输入框
+    // 已提过折旧 → 禁用身份 + 折旧 + 会计科目字段（改了会破坏折旧轨迹）
+    // 新增时 / 未提过时 → 全部可改
+    var hasDepr = fa && (num(fa.periodUsed) > 0 || num(fa.accumDeprBegin) > 0 || fa.deprMonth);
+    /* 「本年已折旧」展示口径（2026-12-21）：已计提卡片按锚点滚算现算值（与折旧报表同源），
+     * 避免卡片存值过期（实测绅蓝 18 张、添钰 10 张缺 2026-01~07）误导；只改展示不回写账套。
+     * 该字段对已计提卡片已锁定且保存时不提交（见 _collectAsset）；未计提卡片仍显示可编辑的存值。 */
+    $('aYearDepr').value = fa
+      ? U.yuan(hasDepr ? _yearDeprAt(fa, _deprAnchorMonth(fa), S.assetMonthlyDepr(fa)) : num(fa.yearDepr))
+      : 0;
     $('aQty').value = fa ? (fa.qty || 1) : 1;
     $('aSpec').value = fa ? (fa.spec || '') : '';
     $('aLocation').value = fa ? (fa.location || '') : '';
@@ -972,19 +1045,28 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
     // 编辑已计提过的卡片：锚点用卡片自带 deprMonth（最近计提月），优先于"购置月+已折旧期间"推导
     _editingDeprMonth = (fa && fa.deprMonth) ? String(fa.deprMonth) : '';
     _calcMonthDepr();   // 内部连带刷新辅助提示
-    // 已提过折旧 → 禁用身份 + 折旧 + 会计科目字段（改了会破坏折旧轨迹）
-    // 新增时 / 未提过时 → 全部可改
-    var hasDepr = fa && (num(fa.periodUsed) > 0 || num(fa.accumDeprBegin) > 0 || fa.deprMonth);
+    // 【2026-12-21 轻量编辑】已计提卡片只开放资料字段：使用部门、数量、规格型号、存放地点、使用人、备注。
+    // 数量不参与折旧/凭证计算，原先误锁，现解锁；清理/购入/减值科目会影响未来凭证，现一并锁定。
     var lockedIds = ['aCode', 'aName', 'aFaAcct', 'aAccDeprAcct', 'aDeprFeeAcct',
       'aAcq', 'aOriginal', 'aMethod', 'aSalvageRate', 'aLife', 'aPeriodUsed',
-      'aAccumDeprBegin', 'aYearDepr', 'aQty', 'aImpairment'];
+      'aAccumDeprBegin', 'aYearDepr', 'aImpairment',
+      'aCleanAcct', 'aPurchaseAcct', 'aImpairAcct'];
+    var futureVoucherIds = { aCleanAcct: 1, aPurchaseAcct: 1, aImpairAcct: 1 };
     lockedIds.forEach(function (eid) {
       var el = $(eid); if (!el) return;
       el.disabled = !!hasDepr;
-      // 2026-11-03：业务凭证已禁止手工删除，出口改为「重新计提」（会作废旧凭证再按最新数据重算）
-      if (hasDepr) el.title = '已计提折旧的卡片，此字段不可修改（如需修改请先反结账，再到「计提折旧」重新计提该期间）';
-      else el.removeAttribute('title');
+      if (hasDepr) {
+        el.title = futureVoucherIds[eid]
+          ? '已计提折旧的卡片，此科目不可直接修改；如需更正请走凭证/清理流程'
+          : '已计提折旧的卡片，此字段不可修改（如需修改请先反结账，再到「计提折旧」重新计提该期间）';
+      } else el.removeAttribute('title');
     });
+    var editHint = $('assetEditHint');
+    if (editHint) {
+      editHint.textContent = hasDepr
+        ? '已计提折旧的卡片仅可修改资料信息；修改不会影响已生成凭证、总账余额和折旧金额。'
+        : '未计提折旧的卡片可修改全部字段；开始计提后，账务与折旧字段将锁定。';
+    }
     $('assetModal').setAttribute('data-asset-id', id || '');
     // 「删除」仅编辑「正常」卡片可见：新增卡片无物可删；已清理的卡不显示——
     // 它本就该走行内「取消清理」恢复到正常状态，而非删；且即使显示，底层守卫也会拦并提示
@@ -1008,13 +1090,13 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
   }
   // 收集表单为卡片对象
   function _collectAsset() {
-    return {
+    var out = {
       code: String($('aCode').value || '').trim(), name: $('aName').value, faAcctId: $('aFaAcct').value, dept: $('aDept').value,
       acqDate: $('aAcq').value, original: U.num($('aOriginal').value), accDeprAcct: $('aAccDeprAcct').value,
       method: $('aMethod').value, deprFeeAcct: $('aDeprFeeAcct').value, cleanAcct: $('aCleanAcct').value,
       purchaseAcct: $('aPurchaseAcct').value, impairAcct: $('aImpairAcct').value, salvageRate: $('aSalvageRate').value,
       life: U.num($('aLife').value) / 12, periodUsed: U.num($('aPeriodUsed').value),
-      accumDeprBegin: U.num($('aAccumDeprBegin').value), yearDepr: U.num($('aYearDepr').value),
+      accumDeprBegin: U.num($('aAccumDeprBegin').value),
       qty: U.num($('aQty').value), spec: $('aSpec').value,
       location: $('aLocation').value, user: $('aUser').value,
       impairment: U.num($('aImpairment').value), memo: $('aMemo').value,
@@ -1022,6 +1104,12 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
       // 编辑时不覆盖卡片原值；新增时由 addFixedAsset 补默认（'正常' / ''）。
       salvage: U.num($('aOriginal').value) * U.num($('aSalvageRate').value) / 100
     };
+    // 已计提卡片的「本年已折旧」是展示现算值且输入框锁定：不提交该字段，保存时保留账套存值
+    if (!$('aYearDepr').disabled) out.yearDepr = U.num($('aYearDepr').value);
+    // 已计提卡片的原值/残值率锁定：残值沿用卡片存值，不按「原值×残值率」重算
+    // （金蝶源数据残值按分取整，重算会带出 4 位小数，实测绅蓝 0013/0016 差 0.0015/0.002 元）
+    if ($('aOriginal').disabled) delete out.salvage;
+    return out;
   }
   $('btnCloseAsset').addEventListener('click', function () { closeModal('assetModal'); });
   // 行内删除入口收敛到此处：编辑卡片时若发现录错、该删，直接在编辑弹窗删（对齐「删除=纠错」语义）。
@@ -1060,8 +1148,10 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
     if (!fa.accDeprAcct) return showToast('请选择累计折旧科目', 'error');
     if (!fa.method) return showToast('请选择折旧方法', 'error');
     if (!fa.deprFeeAcct) return showToast('请选择折旧费用科目', 'error');
-    if (!fa.cleanAcct) return showToast('请选择资产清理科目', 'error');
-    if (!fa.purchaseAcct) return showToast('请选择资产购入对方科目', 'error');
+    // 【2026-12-21 轻量编辑】已计提卡片上这两个科目会被锁定；历史账套里可能为空，
+    // 此时跳过必填，避免财务只改资料字段却被拦住。新增/未计提卡片仍按原规则强制填写。
+    if (!$('aCleanAcct').disabled && !fa.cleanAcct) return showToast('请选择资产清理科目', 'error');
+    if (!$('aPurchaseAcct').disabled && !fa.purchaseAcct) return showToast('请选择资产购入对方科目', 'error');
     if (rawRate === '') return showToast('请填写残值率%', 'error');
     if (rawLife === '' || U.num(rawLife) <= 0) return showToast('请填写预计使用期数(月)', 'error');
     if (rawPeriod === '' || U.num(rawPeriod) < 0) return showToast('已折旧期间不能为空或负数', 'error');
@@ -1296,11 +1386,19 @@ const ACCOUNT_CLASSES = globalThis.ACCOUNT_CLASSES || (EX && EX.ACCOUNT_CLASSES)
     var tip = $('assetDeprTip');
     if (!tip) return;
     var month = _assetPeriod();
+    /* 【2026-12-21】期间切换时先提示顺序限制（跳月 / 回头重提旧月），避免用户点了按钮才发现被拒。 */
+    var orderTip = typeof S.depreciationOrderGuard === 'function' ? S.depreciationOrderGuard(month) : null;
+    if (orderTip && orderTip.ok === false) {
+      tip.className = 'k-tip warn';
+      tip.textContent = orderTip.msg;
+      tip.hidden = false;
+      return;
+    }
     var dup = _deprVchOf(month);
     if (dup.length) {
       var nos = dup.map(function (v) { return (v.word || '记') + '-' + v.no; }).join('、');
       tip.className = 'k-tip warn';
-      tip.textContent = month + ' 期已生成折旧凭证（' + nos + '），重复计提会被系统拒绝。';
+      tip.textContent = month + ' 期已生成折旧凭证（' + nos + '），再点「计提折旧」会作废旧凭证并重新计提，不会重复入账。';
       tip.hidden = false;
     } else {
       // 未生成时也显示引导 —— 新用户可能不知道「计提折旧」按钮是生成折旧凭证的入口

@@ -210,6 +210,187 @@ if (!books.length) {
   });
 }
 
+/* ============ R. 重新计提前的只读预检（2026-12-21） ============
+ * 守护「重新计提已有凭证 → 弹对齐确认 → 用户取消」不再留下中间态：
+ *   R1~R3 构造账套：预检金额精确、校准通过、零副作用；
+ *   R4 构造账套：确认后一次 align:true 得到同一金额并真正对平；
+ *   R5~R7 真实账套：同一预检在最新账套上复现 19 卡 / 80 期 / 61,592.17 且零副作用。 */
+console.log('\n=== R. 重新计提前只读预检（取消零副作用）===');
+{
+  const { S, U } = freshStore();
+  const Y = (v) => (Number(v || 0) / U.AMT_SCALE).toFixed(2);
+  S.state = {};
+  S.normalizeState();
+  S.state.subjects = [
+    { code: '1602', name: '累计折旧', cls: 'asset', normal: 'cr', level: 0, enabled: true },
+    { code: '6602', name: '管理费用', cls: 'expense', normal: 'dr', level: 0, enabled: true },
+    { code: '5401006', name: '折旧', cls: 'expense', normal: 'dr', level: 0, enabled: true }
+  ];
+  S.state.company = Object.assign({}, S.state.company, { name: '构造账套', startMonth: '2024-01', bookkeeper: '测试' });
+  S.state.closedPeriods = []; S.state.vouchers = []; S.state.fixedAssets = []; S._glCache = {};
+  S.addFixedAsset({
+    id: 'fa1', code: 'T001', name: '测试设备', acqDate: '2024-08-01', status: '正常',
+    original: 60000, salvage: 0, life: 5, periodUsed: 24,
+    accumDepr: 27000, accumDeprBegin: 27000, deprMonth: '2026-11',
+    depFeeAcct: '5401006', accDeprAcct: '1602'
+  });
+  S.addVoucher({
+    word: '记', date: '2026-10-31', attach: 0, summary: '历史折旧',
+    entries: [
+      { code: '5401006', name: '折旧', summary: '历史折旧', dr: 29000, cr: 0 },
+      { code: '1602', name: '累计折旧', summary: '历史折旧', dr: 0, cr: 29000 }
+    ]
+  });
+  S.addVoucher({
+    word: '记', date: '2026-11-30', attach: 0, summary: '计提2026-11固定资产折旧',
+    kind: S.VOUCHER_KINDS.DEPR,
+    entries: [
+      { code: '5401006', name: '折旧', summary: '计提折旧-测试设备', dr: 1000, cr: 0 },
+      { code: '1602', name: '累计折旧', summary: '累计折旧-测试设备', dr: 0, cr: 1000 }
+    ]
+  });
+  S._glCache = {};
+  const fa = S.state.fixedAssets[0];
+  const snapCards = JSON.stringify(S.state.fixedAssets);
+  const snapVchs = JSON.stringify(S.state.vouchers);
+  const pv = S.depreciationRedoAlignPreview('2026-11');
+  ck(pv.need === true && pv.last === '2026-10' && pv.periods === 3 && pv.total === U.amt(3000),
+    'R1 预检：3 期 / 3,000.00（实际 ' + pv.periods + ' 期 / ' + Y(pv.total) + '）');
+  ck(!!(pv.calibration && pv.calibration.ok === true), 'R2 预检校准通过（' + ((pv.calibration && pv.calibration.msg) || '无校准') + '）');
+  ck(JSON.stringify(S.state.fixedAssets) === snapCards && JSON.stringify(S.state.vouchers) === snapVchs,
+    'R3 预检零副作用：用户取消时卡片与凭证分毫未动');
+  const r = S.depreciateMonth('2026-11', { align: true });
+  ck(r.ok === true && r.aligned === pv.total && U.num(fa.accumDepr) === U.amt(30000),
+    'R4 确认后一次走完：并入 ' + Y(r.aligned || 0) + '、卡片累计 ' + Y(fa.accumDepr));
+}
+{
+  const { S, U } = freshStore();
+  const Y = (v) => (Number(v || 0) / U.AMT_SCALE).toFixed(2);
+  let res = null;
+  const target = books.filter((f) => f === '绅蓝之星_1797846678764.json')[0] || books[0];
+  if (target) {
+    try { res = JSON.parse(fs.readFileSync(path.join(BOOKS_DIR, target), 'utf8')); } catch (e) { res = null; }
+  }
+  if (!res) {
+    console.log('  - R5~R7 跳过：找不到可读取的真实账套');
+  } else {
+    S.state = res; if (S.normalizeState) S.normalizeState(); S._glCache = {};
+    const month = S._lastDeprVoucherMonth();
+    if (!month || !S.deprVoucherIn(month)) {
+      console.log('  - R5~R7 跳过：真实账套最后一期没有本系统折旧凭证');
+    } else if (S.isPeriodClosed(month)) {
+      console.log('  - R5~R7 跳过：' + month + ' 已结账');
+    } else {
+      const snapCards = JSON.stringify(S.state.fixedAssets);
+      const snapVchs = JSON.stringify(S.state.vouchers);
+      const pv = S.depreciationRedoAlignPreview(month);
+      /* 【2026-12-21 改】两本真实账套已完成重新计提 + 基准对齐（锚点均到 2026-11），
+       * 这里守护「已对齐后再次重新计提不会再触发对齐」（幂等、0 卡 / 0 期）。 */
+      ck(pv.need === false && pv.cards.length === 0 && pv.periods === 0 && pv.total === 0
+        && !!(pv.calibration && pv.calibration.ok === true),
+        'R5 真实账套已对齐后再重提：无需再次对齐（' + pv.cards.length + ' 卡 / ' + pv.periods + ' 期 / ' + Y(pv.total) + '）');
+      ck(!!(pv.calibration && pv.calibration.ok === true),
+        'R6 真实账套校准通过（卡片 ' + Y(pv.calibration.cardSum) + ' / 总账 ' + Y(pv.calibration.ledger) + '）');
+      ck(JSON.stringify(S.state.fixedAssets) === snapCards && JSON.stringify(S.state.vouchers) === snapVchs,
+        'R7 真实账套预检零副作用');
+    }
+  }
+}
+
+/* ============ O. 计提顺序闸门（2026-12-21） ============
+ * 实测缺陷：①跳过中间月直接提更晚月份 → 少提整月且不留痕（结账检查仅 warn）；
+ * ②先提 12 月再回头重提 11 月 → 锚点回退、12 月报表卡片累计虚增、下一期校准失败。
+ * 这里锁死：store 硬闸门（跳月/回头重提都拒且零副作用）、顺序计提放行、重提最新一期放行、
+ * 提满后无卡应提的中间月不误拦，以及 Asset.js 在作废/确认前先走同一守卫。 */
+console.log('\n=== O. 计提顺序闸门（不能跳月 / 不能回头重提旧月）===');
+{
+  const { S, U } = freshStore();
+  S.state = {};
+  S.normalizeState();
+  S.state.subjects = [
+    { code: '1602', name: '累计折旧', cls: 'asset', normal: 'cr', level: 0, enabled: true },
+    { code: '6602', name: '管理费用', cls: 'expense', normal: 'dr', level: 0, enabled: true }
+  ];
+  S.state.company = Object.assign({}, S.state.company, { startMonth: '2026-01', bookkeeper: '测试' });
+  S.state.closedPeriods = []; S.state.vouchers = []; S.state.fixedAssets = []; S._glCache = {};
+  S.addFixedAsset({
+    code: 'O001', name: '顺序设备', acqDate: '2026-01-01', status: '正常',
+    original: 12000, salvage: 0, life: 5, periodUsed: 0,
+    accumDepr: 0, accumDeprBegin: 0, deprMonth: '',
+    depFeeAcct: '6602', accDeprAcct: '1602'
+  });
+  const snap0 = JSON.stringify(S.state);
+  const gSkip0 = S.depreciationOrderGuard('2026-04');
+  ck(gSkip0.ok === false && gSkip0.code === 'skip' && gSkip0.missing && gSkip0.missing[0] === '2026-02',
+    'O1 无凭证时跳月被拦：最早应从 2026-02 起，不能直接提 2026-04');
+  const rSkip0 = S.depreciateMonth('2026-04');
+  ck(rSkip0.ok === false && rSkip0.code === 'skip' && JSON.stringify(S.state) === snap0,
+    'O2 store 硬闸门拒绝跳月且零副作用（未生成凭证、未改卡片）');
+  const seq = ['2026-02', '2026-03', '2026-04'].map((m) => {
+    const r = S.depreciateMonth(m);
+    return r.ok === true && S.deprVoucherIn(m) !== '';
+  });
+  ck(seq.every(Boolean), 'O3 按月顺序 2026-02→03→04 连续计提成功');
+  const snapBeforePast = JSON.stringify(S.state);
+  const gPast = S.depreciationOrderGuard('2026-03');
+  const rPast = S.depreciateMonth('2026-03');
+  ck(gPast.ok === false && gPast.code === 'past' && rPast.ok === false && rPast.code === 'past',
+    'O4 已有后续期间后回头重提 2026-03 被拦（code=past）');
+  ck(JSON.stringify(S.state) === snapBeforePast, 'O5 被拒时零副作用：卡片与凭证分毫未动');
+  const rLatest = S.depreciateMonth('2026-04');
+  ck(rLatest.ok === true && S.depreciationOrderGuard('2026-04').ok === true,
+    'O6 重提最新一期仍放行（不误伤正常重新计提）');
+  const gSkipNext = S.depreciationOrderGuard('2026-06');
+  ck(gSkipNext.ok === false && gSkipNext.code === 'skip' && gSkipNext.missing.join(',') === '2026-05',
+    'O7 已提到 2026-04 后直接提 2026-06 被拦（缺 2026-05）');
+  ck(S.depreciationRedoAlignPreview('2026-06').blocked === true,
+    'O8 重新计提预检同样受顺序闸门约束（blocked 提示）');
+}
+{
+  /* 提满后中间月份无卡应提 → 不误拦（否则全提满的账套永远无法往后计提） */
+  const { S } = freshStore();
+  S.state = {};
+  S.normalizeState();
+  S.state.subjects = [
+    { code: '1602', name: '累计折旧', cls: 'asset', normal: 'cr', level: 0, enabled: true },
+    { code: '6602', name: '管理费用', cls: 'expense', normal: 'dr', level: 0, enabled: true }
+  ];
+  S.state.company = Object.assign({}, S.state.company, { startMonth: '2026-01', bookkeeper: '测试' });
+  S.state.closedPeriods = []; S.state.vouchers = []; S.state.fixedAssets = []; S._glCache = {};
+  S.addFixedAsset({
+    code: 'O002', name: '一年提满设备', acqDate: '2025-12-01', status: '正常',
+    original: 1200, salvage: 0, life: 1, periodUsed: 0,
+    accumDepr: 0, accumDeprBegin: 0, deprMonth: '',
+    depFeeAcct: '6602', accDeprAcct: '1602'
+  });
+  let okAll = true;
+  for (let i = 0; i < 12; i++) {
+    const m = addMonths('2026-01', i);
+    if (!S.depreciateMonth(m).ok) okAll = false;
+  }
+  ck(okAll && Number(S.state.fixedAssets[0].periodUsed) === 12, 'O9 12 期连续计提全部成功并提满');
+  const gGap = S.depreciationOrderGuard('2027-06');
+  ck(gGap.ok === true, 'O10 提满后中间月无卡应提不误拦（允许跨过空档）');
+}
+{
+  /* 真实账套：当前最后一期与下一期放行，更早一期被拦 */
+  const { S } = freshStore();
+  let res = null;
+  const target = books.filter((f) => f === '绅蓝之星_1797846678764.json')[0] || books[0];
+  if (target) {
+    try { res = JSON.parse(fs.readFileSync(path.join(BOOKS_DIR, target), 'utf8')); } catch (e) { res = null; }
+  }
+  if (!res) {
+    console.log('  - O11~O13 跳过：找不到可读取的真实账套');
+  } else {
+    S.state = res; if (S.normalizeState) S.normalizeState(); S._glCache = {};
+    const last = S._lastDeprVoucherMonth();
+    ck(!!last && S.depreciationOrderGuard(last).ok === true, 'O11 真实账套最新一期（' + last + '）允许重提');
+    ck(!!last && S.depreciationOrderGuard(addMonths(last, 1)).ok === true, 'O12 真实账套下一期（' + addMonths(last, 1) + '）允许计提');
+    ck(!!last && S.depreciationOrderGuard(addMonths(last, -1)).code === 'past', 'O13 真实账套更早一期被顺序闸门拦下');
+  }
+}
+
 /* ============ D. 台账同步与删除回退（2026-11-04 补齐） ============
  * 对齐只改卡片基准（不改凭证），所以「基准」必须是一个完整自洽的时点快照：
  *   accumDeprBegin / periodUsed / deprMonth / netValueBegin / netValueEnd / yearDepr 六件套。
@@ -538,13 +719,36 @@ console.log('\n=== C. 静态契约（Asset.js 接住 needAlign）===');
   ck(/function pct\(parent, p\) \{ return Math\.round\(parent \* p \/ AMT_CENT\) \* AMT_CENT; \}/.test(storeSrc),
     'C6 利润分配比例按「分」取整（AMT_CENT），不生成分以下金额');
   /* C7：清理凭证生成前必须消费 assetCleanLag（单一实现，页面与 store 同口径）。 */
-  ck(/assetCleanLag:\s*function/.test(storeSrc) && /var lag = self\.assetCleanLag\(fa\)/.test(storeSrc),
-    'C7 清理凭证生成前消费 assetCleanLag（基准落后即拒绝，不是只在确认框提示）');
+  ck(/assetCleanLag:\s*function/.test(storeSrc) && /var lag = self\.assetCleanLag\(fa, month\)/.test(storeSrc),
+    'C7 清理凭证生成前消费 assetCleanLag（基准落后 / 清理期间顺序不符即拒绝）');
   ck(/function _cleanLagTip[\s\S]{0,400}S\.assetCleanLag/.test(src),
     'C8 页面清理拦截复用 store.assetCleanLag（避免两套判定分叉）');
   /* C9：表单月折旧预览必须走 store 同一实现（原来 toFixed 在 x.xx5 边界会与实提差 1 分）。 */
   ck(/function _calcMonthDepr[\s\S]{0,700}S\.assetMonthlyDepr/.test(src),
     'C9 表单「月折旧额」预览调 store.assetMonthlyDepr（与实提同口径）');
+  /* C10~C13：重新计提已有凭证时必须在作废前预检，取消才可能零副作用（2026-12-21） */
+  ck(/depreciationRedoAlignPreview:\s*function/.test(storeSrc),
+    'C10 store 提供重新计提前的只读预检');
+  ck(/depreciationRedoAlignPreview\(month\)/.test(src),
+    'C11 Asset.js 在作废凭证前调用只读预检');
+  ck(!/取消则不会作废凭证、不会修改卡片/.test(src),
+    'C12 重新计提确认框不再出现已删除的「取消则不会作废凭证…」提示句');
+  ck(/depreciationRedoAlignPreview\(month\)[\s\S]{0,2400}depreciateMonth\(month,\s*\{\s*align:\s*true\s*\}\)/.test(src)
+    && /各卡基准统一推进到/.test(src),
+    'C12b 确认框说明各卡基准推进，且预检在作废前、确认后一次走完');
+  ck(!/重复计提会被系统拒绝/.test(src),
+    'C13 顶部提示不再误导为「重复计提会被拒绝」');
+  /* C14~C16：计提顺序闸门（2026-12-21）——store 定义 + 硬闸门在作废前 + 页面点击前与提示位都接 */
+  ck(/depreciationOrderGuard:\s*function/.test(storeSrc),
+    'C14 store 提供计提顺序守卫（单点实现）');
+  const depFnIdx = storeSrc.indexOf('depreciateMonth: function');
+  const ordCallIdx = storeSrc.indexOf('depreciationOrderGuard(month)', depFnIdx);
+  const dupCallIdx = storeSrc.indexOf('var dupV = this._deprVoucherOf(month)', depFnIdx);
+  ck(depFnIdx > 0 && ordCallIdx > depFnIdx && dupCallIdx > ordCallIdx,
+    'C15 store.depreciateMonth 在作废已有凭证（_deprVoucherOf）之前先过顺序闸门');
+  ck(/var orderGuard = typeof S\.depreciationOrderGuard === 'function'[\s\S]{0,200}showToast\(orderGuard\.msg/.test(src)
+    && /var orderTip = typeof S\.depreciationOrderGuard === 'function'/.test(src),
+    'C16 Asset.js 点击前与期间提示位都消费顺序闸门');
 }
 
 console.log('\n' + (bad ? '\u2717 有 ' + bad + ' 项断言失败' : '\u2713 全部通过：折旧锚点对齐链路（拒绝零副作用 / 对齐金额 / 计提后对平 / 不叠加 / 台账六件套 / 删除回退锚点 / UI 已接）'));
