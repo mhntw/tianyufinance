@@ -404,6 +404,22 @@ function attemptClose(m) {
       dbg += ' | 复结：' + JSON.stringify({ ok: r && r.ok, msg: r && r.msg });
     }
   }
+  /* 12 月还有一道「结转本年利润（3103→3104）」硬性检查（yearend）：按应用提示走出口。
+     本测试的期间范围随当前日期窗口滑动（RANGE 末月 = 当前月），12 月运行才会命中
+     该检查；此前只在 11 月及以前跑过（v1.0.11 于 11-24 发布），2026-12 才首次暴露。 */
+  const blockedByYe = () => r && r.ok === false && (r.fails || []).some(f => f.key === 'yearend');
+  if (blockedByYe()) {
+    const ye = S.carryYearEnd(m);
+    dbg += ' | 结转本年利润：' + JSON.stringify({ ok: ye && ye.ok, msg: ye && ye.msg });
+    const clYe = (S.settleChecklist(m) || []).filter(x => x.key === 'yearend')[0];
+    check('结转本年利润后，年末检查通过（状态可恢复，非死锁）', clYe && clYe.status === 'ok',
+      '月=' + m + ' 检查=' + JSON.stringify(clYe) + dbg);
+    if (clYe && clYe.status === 'ok') {
+      r = S.closePeriod(m);
+      if (r && r.ok === false && r.warnOnly) r = S.closePeriod(m, { force: true });
+      dbg += ' | 复结（年结后）：' + JSON.stringify({ ok: r && r.ok, msg: r && r.msg });
+    }
+  }
   return { r: r, dbg: dbg };
 }
 
