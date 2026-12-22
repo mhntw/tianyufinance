@@ -82,14 +82,15 @@ function makeEnv(bookId, state) {
       S._persists++;
       return true;
     },
-    /* 与 store.js 的 settleTplDefaultEnabled 同口径（profit 默认开、其它 id 默认关；
-       cost 2026-11-03 下线、dep 2026-11-03 从模板设置移除，均不再有默认启用态） */
+    /* 与 store.js 的 settleTplEnabled 同口径：系统模板 profit / dep 始终启用、不可停用；
+       其它 id 读账套记录，未保存时默认关（cost 2026-11-03 下线） */
     settleTplEnabled: function (id) {
+      if (id === 'profit' || id === 'dep') return true;
       const tpls = S.state.settleTemplates;
       if (Array.isArray(tpls)) {
         for (const t of tpls) { if (t && t.id === id) return t.enabled !== false; }
       }
-      return id === 'profit';
+      return false;
     }
   };
   S.state = state || {};
@@ -119,12 +120,13 @@ console.log('① 双账套互不覆盖');
   A.S.bookId = 'B'; A.S.state = { settleTemplates: [] };
   A.api.reload();
   check(!has(A.api.cur(), 'c1'), 'B 账套不应看到 A 的自定义模板（账套隔离）');
-  // 2026-11-03：原用 cost（已下线）、dep（2026-11-03 从模板设置移除），改用 profit
-  // 验证「只改启用态也不许抹掉别的账套的定义」
+  // 2026-12-22：系统模板 profit / dep 始终启用、不可停用（内存里改成 false 落盘仍锁定 true）
+  // 仍验证「只改启用态也不许抹掉别的账套的定义」
   find(A.api.cur(), 'profit').enabled = false;
   A.api.persist();
   check(has(A.S.state.settleTemplates, 'profit'), 'B 保存后：B 的账套里应有 profit 记录');
-  check(find(A.S.state.settleTemplates, 'profit').enabled === false, 'B 保存后：profit 启用状态应落进 B 账套');
+  check(find(A.S.state.settleTemplates, 'profit').enabled === true,
+    'B 保存后：系统模板 profit 始终启用（不可停用，落盘锁定 enabled=true）');
 
   // 切回 A
   A.S.bookId = 'A';
@@ -165,8 +167,8 @@ console.log('③ 旧版迁移');
   check(st.filter(t => t.id === 'c9').length === 1, 'c9 不应产生重复记录', '条数 ' + st.filter(t => t.id === 'c9').length);
   check(!has(st, 'cx'), '归属其它账套(bookId=OTHER)的模板不得并入当前账套');
   check(!has(st, 'fx'), '已下线的 fx 模板不得迁移进来');
-  check(find(st, 'profit').enabled === false, '系统模板：enabled 应保留账套值（这里是账套没有记录 → 补缺用旧值 false）');
-  check(!has(st, 'dep'), 'dep（计提折旧）模板 2026-11-03 已移除，迁移时不得从旧键复活');
+  check(find(st, 'profit').enabled === true, '系统模板 profit 始终启用（不可停用：旧值 enabled=false 也不得关掉它）');
+  check(!has(st, 'dep'), 'dep（计提折旧）为系统模板：不从旧 localStorage 迁移（定义用默认骨架，不继承旧键）');
 
   const before = JSON.stringify(E.S.state.settleTemplates), pBefore = E.S._persists;
   E.api.migrate();
@@ -188,7 +190,36 @@ console.log('⑤ 空壳记录不渲染');
   E.api.reload();
   check(!has(E.api.cur(), 'ghost'), '账套里只有 {id,enabled} 而没有分录定义的自定义模板不应进列表');
   check(has(E.api.cur(), 'profit'), '系统模板（结转损益）仍应正常在列表里');
-  check(!has(E.api.cur(), 'dep'), 'dep（计提折旧）模板 2026-11-03 移除后不得再出现在模板列表里');
+  const depT = find(E.api.cur(), 'dep');
+  check(!!depT && depT.enabled === true, 'dep（计提折旧）2026-12-22 恢复为系统模板：默认出现在列表且启用',
+    JSON.stringify(depT));
+  check(!!depT && depT.id === 'dep' && !depT.custom && depT.template && depT.template.length === 0,
+    'dep 为系统模板（非自定义、无可编辑分录）');
+}
+
+/* ========== ⑤b 系统模板始终启用、不可停用 ========== */
+console.log('⑤b 系统模板始终启用（不可停用）');
+{
+  const E = makeEnv('X', { settleTemplates: [{ id: 'dep', enabled: false, sysV: 2 }, { id: 'profit', enabled: false }] });
+  E.api.reload();
+  const depOff = find(E.api.cur(), 'dep');
+  const profOff = find(E.api.cur(), 'profit');
+  check(!!depOff && depOff.enabled === true,
+    '账套里 dep 记录 enabled=false 时，列表仍强制启用（结账页始终显示计提折旧卡）');
+  check(!!profOff && profOff.enabled === true,
+    '账套里 profit 记录 enabled=false 时，列表仍强制启用（结账页始终显示结转损益卡）');
+  // 再保存：系统模板一律写 enabled=true + sysV=2
+  E.api.persist();
+  const rec = find(E.S.state.settleTemplates, 'dep');
+  check(!!rec && rec.enabled === true && rec.sysV === 2,
+    'dep 落盘为启用态且带 sysV=2 标记', JSON.stringify(rec));
+  const recP = find(E.S.state.settleTemplates, 'profit');
+  check(!!recP && recP.enabled === true && recP.sysV === 2,
+    'profit 落盘为启用态且带 sysV=2 标记', JSON.stringify(recP));
+  const E2 = makeEnv('Y', { settleTemplates: [] });
+  const depDef = find(E2.api.load(), 'dep');
+  check(!!depDef && depDef.enabled === true,
+    '账套里没有 dep 记录时回落系统默认启用（结账页默认出「计提折旧」卡）');
 }
 
 /* ========== ⑥ 账套已有定义不被旧值覆盖 ========== */

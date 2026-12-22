@@ -3003,6 +3003,9 @@ label.req::before {
 }
 .settle-tmpl-switch input:checked + i { background: var(--ty-blue); }
 .settle-tmpl-switch input:checked + i::after { left: 18px; }
+/* 系统模板启用开关置灰锁定（始终启用，不可停用） */
+.settle-tmpl-switch input:disabled { cursor: not-allowed; }
+.settle-tmpl-switch input:disabled + i { opacity: .55; cursor: not-allowed; }
 /* 表单行（flex--3nLNX + label 107px） */
 .settle-tmpl-form { padding-top: var(--sp-1); }
 .settle-tmpl-form .flex--3nLNX {
@@ -3144,48 +3147,6 @@ label.req::before {
   margin-right: var(--sp-2);
   font-family: ui-monospace, Menlo, monospace;
   font-size: var(--fs-md);
-}
-.settle-tmpl-table .col-amount .tmpl-setting-link {
-  color: var(--ty-blue);
-  cursor: pointer;
-  font-size: var(--fs-md);
-  text-decoration: none;
-}
-.settle-tmpl-table .col-amount .tmpl-setting-link:hover { text-decoration: underline; }
-
-/* 金额设置 popover */
-.tmpl-setting-popover {
-  position: fixed;
-  z-index: 9999;
-  background: var(--ty-white);
-  border: 1px solid var(--grid-line);
-  border-radius: 4px;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.12);
-  padding: var(--sp-3) var(--sp-3);
-  min-width: 240px;
-}
-.tmpl-setting-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-2);
-}
-.tmpl-setting-label { font-size: var(--fs-md); color: var(--ty-text-2); flex-shrink: 0; }
-.tmpl-setting-sel, .tmpl-setting-inp {
-  flex: 1;
-  height: 28px;
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--ty-border-2);
-  border-radius: 3px;
-  font-size: var(--fs-md);
-  outline: none;
-}
-.tmpl-setting-sel:focus, .tmpl-setting-inp:focus { border-color: var(--ty-blue); }
-.tmpl-setting-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--sp-2);
-  margin-top: var(--sp-1);
 }
 .tmpl-cell-inp {
   width: 100%;
@@ -4415,17 +4376,23 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
 
 /* 结账区块 */
 
-/* 卡片列表（期末处理卡片直接平铺，无分组标题） */
+/* 卡片列表（期末处理卡片；固定 3 列等宽网格，系统默认 / 自建卡片同尺寸，不随屏幕宽度变化） */
 .settle-card-list {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--sp-3);
   padding: var(--sp-4);
   margin: var(--sp-3) 0;
-  flex-wrap: wrap;
   align-items: stretch;
 }
-.settle-card-list .settle-card { flex: 1 1 0; min-width: 220px; }
-.settle-card-list .settle-add-card { flex: 0 1 240px; min-width: 220px; }
+/* 所有卡片（系统默认 / 自建 / 添加卡）统一占 1 列，等宽固定，不再随同行数量自动拉伸。 */
+.settle-card-list .settle-card { min-width: 0; }
+.settle-card-list .settle-add-card { min-width: 0; }
+/* 系统默认卡永远排在最前（DOM 顺序已由 renderSettleCards 保证，order 兜底视觉序）；
+   紧跟系统卡的第一张自建卡 / 添加卡强制从第 1 列起，自动另起一行，不与系统卡同行。 */
+.settle-card-list .settle-card[data-system] { order: -1; }
+.settle-card-list .settle-card[data-system] + .settle-card[data-custom],
+.settle-card-list .settle-card[data-system] + .settle-add-card { grid-column: 1; }
 
 .settle-card {
   border: 1px solid var(--ty-border);
@@ -4435,16 +4402,22 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
   flex-direction: column;
   background: var(--ty-white);
 }
+/* 系统默认模板卡片：淡蓝底 + 左侧品牌蓝竖条（与自建白卡一眼区分） */
+.settle-card[data-system] {
+  background: var(--ty-blue-2);
+  border-left: 3px solid var(--ty-blue);
+}
 .settle-card.settle-card-disabled { background: var(--ty-blue-2); }
 .settle-card.settle-card-disabled .settle-card-name,
 .settle-card.settle-card-disabled .settle-stat,
 .settle-card.settle-card-disabled .settle-tip { color: var(--ty-text-3); }
 
 /* 卡片头部
-   【2026-11-03】四列窄卡（min-width:180px）里「禁用/设置/删除」操作区 flex-shrink:0 占掉大半宽度，
+   【2026-11-03】窄卡时「禁用/设置/删除」操作区 flex-shrink:0 占掉大半宽度，
    原先不换行的头部把模板名挤压成竖排单字（中文允许任意字间断行）。
    改为允许换行：窄卡时操作区整体掉到第二行右对齐（margin-left:auto 仍生效），
-   名称与 ? 图标留在首行；宽卡（如结转损益）一行放得下则外观不变。 */
+   名称留在首行；宽卡一行放得下则外观不变。
+   【2026-12-22】卡片固定 3 列等宽（见上方 .settle-card-list），问号帮助图标已移除。 */
 .settle-card-head {
   display: flex;
   align-items: center;
@@ -4459,21 +4432,10 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
   color: var(--ty-text);
   /* flex-basis 用 auto：名称以自身内容宽度参与换行判定 ——
      短名整行放得下 → 与图标/「设置」同行；长名放不下 → 占满首行整行宽度，
-     「设置」掉到下一行，名称在整行宽度内正常横排换行（约 10 字/行），不会压成竖排。 */
+     「设置」掉到下一行，名称在整行宽度内正常横排换行（约 10 字/行），不会压成竖排。
+     【2026-12-22】卡片问号帮助图标已按要求移除，名称与「设置」同处首行。 */
   flex: 1 1 auto;
   min-width: 0;
-}
-.settle-card-help {
-  width: 16px; height: 16px;
-  border-radius: 50%;
-  background: var(--ty-blue);
-  color: var(--ty-white);
-  font-size: var(--fs-2xs);
-  text-align: center;
-  line-height: var(--lh-tight);
-  font-style: normal;
-  cursor: help;
-  flex-shrink: 0;
 }
 .settle-card-op {
   margin-left: auto;
@@ -4558,6 +4520,19 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
 .settle-card.settle-card-disabled .settle-card-op .settle-link {
   color: var(--ty-text-3);
   cursor: not-allowed;
+}
+
+/* 系统默认模板卡片角标（结转损益 / 计提折旧）：蓝色实底，占据卡片右上角位置 */
+.settle-card-system-tag {
+  display: inline-block;
+  margin-left: auto;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-2xs);
+  line-height: var(--lh-tight);
+  color: var(--ty-white);
+  background: var(--ty-blue);
+  border-radius: 8px;
+  flex-shrink: 0;
 }
 
 /* 预置摊销模板卡片标记（蓝色小标签） */

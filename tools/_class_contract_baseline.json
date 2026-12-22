@@ -26,8 +26,6 @@
     "subj-range-btn": "js/components/SubjectPicker.js:188",
     "tag-stop": "js/pages/settings/Settings.js:557",
     "tb-total": "js/pages/ledger/TrialBalance.js:138",
-    "tmpl-amount-wrap": "js/pages/settle/Settle.js:1478",
-    "tmpl-setting-hint": "js/pages/settle/Settle.js:1696",
     "ty-dlg-cancel": "js/dialog-bridge.js:98",
     "ty-dlg-input": "js/dialog-bridge.js:92",
     "ty-dlg-ok": "js/dialog-bridge.js:97",

@@ -829,12 +829,13 @@
         <div class="settle-tab-pane" id="settlePaneProcess">
 
           <div class="settle-card-list" id="settleProcessCards">
-            <!-- 期末处理卡片（结转损益 / 自定义·预置摊销）全部由
+            <!-- 期末处理卡片（计提折旧 / 结转损益 / 自定义·预置摊销）全部由
                  js/pages/settle/Settle.js 的 buildSettleCard 统一模板动态生成，
                  不再写死静态 HTML，杜绝默认卡与自建卡格式漂移。
-                 「计提折旧」卡 2026-11-03 移除：折旧只在「固定资产」页计提（btnAssetGenVoucher）。
-                同批移除顶部批量操作栏（全选 / 重新测算 / 批量生成凭证）：系统卡只剩结转损益，
-                且批量会把「先结转后摊销」的顺序颠倒导致结转凭证作废重做。 -->
+                 「计提折旧」2026-12-22 恢复为系统默认卡（与固定资产页 btnAssetGenVoucher
+                 共用 js/common/asset-depr-flow.js 的同一套计提流程）。
+                 同批移除顶部批量操作栏（全选 / 重新测算 / 批量生成凭证）：系统卡只有计提折旧与
+                 结转损益，且批量会把「先结转后摊销」的顺序颠倒导致结转凭证作废重做。 -->
           </div>
         </div>
 
@@ -906,7 +907,7 @@
               <div class="settle-tmpl-form-panel" id="settleTmplFormPanel">
               <div class="settle-tmpl-head">
                 <div class="settle-tmpl-head-left">
-                  <div class="settle-tmpl-title" id="settleTmplFormTitle" style="display:none"><span class="settle-tmpl-title-text" id="settleTmplFormTitleText"></span><span class="stm-badge" id="settleTmplFormBadge">系统</span></div>
+                  <div class="settle-tmpl-title" id="settleTmplFormTitle" style="display:none"><span class="settle-tmpl-title-text" id="settleTmplFormTitleText"></span><span class="stm-badge" id="settleTmplFormBadge">系统默认</span></div>
                   <div class="settle-tmpl-label" id="settleTmplFormNameLabel" style="display:none">模板名称：</div>
                   <input type="text" class="settle-tmpl-name-input" id="settleTmplFormName" placeholder="请输入模板名称" style="display:none" />
                 </div>
@@ -970,7 +971,7 @@
                           <th class="col-summary">摘要</th>
                           <th class="col-subject">会计科目</th>
                           <th class="col-dc">方向</th>
-                          <th class="col-amount">金额 <a class="tmpl-setting-link" data-op="setting" style="font-weight:400">设置</a></th>
+                          <th class="col-amount">金额</th>
                         </tr>
                       </thead>
                       <tbody id="settleTmplNewBody"></tbody>

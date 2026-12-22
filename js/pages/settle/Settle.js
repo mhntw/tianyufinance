@@ -6,6 +6,7 @@
 import { H, $, S, U, money, showToast, currentPeriod, round2 } from '../../common/helpers.js?v=dev';
 import { bindSubjectPicker } from '../../components/SubjectPicker.js?v=dev';
 import { html } from '../../common/html.js?v=dev';
+import { runAssetDepreciation } from '../../common/asset-depr-flow.js?v=dev';
 
 const syncAll = H.syncAll;
 const openModal = H.openModal;
@@ -27,9 +28,9 @@ const bookScopeChanged = H.bookScopeChanged || function () { return false; };
 
 // 取卡片对应的模板 id：系统卡用固定 id 映射，预置摊销/自定义卡用 data-id 属性
 function cardTplId(card) {
-  // vat / surTax / incTax 三个模板已下线（2026-09-18）；cost（结转销售成本）2026-11-03 下线；
-  // cardDepr（计提折旧卡）2026-11-03 移除 —— 计提折旧只保留在「固定资产」页，期末处理页不再有该卡。
-  var map = { cardProfit: 'profit' };
+  // vat / surTax / incTax 三个模板已下线（2026-09-18）；cost（结转销售成本）2026-11-03 下线。
+  // 【2026-12-22】cardDepr（计提折旧卡）恢复为系统默认模板 dep（与固定资产页共用同一计提流程）。
+  var map = { cardProfit: 'profit', cardDepr: 'dep' };
   if (card.id && map[card.id]) return map[card.id];
   var did = card.getAttribute('data-id');
   return did || null;
@@ -170,9 +171,16 @@ function onBtn(id, fn) {
  * 可用"行多重集比对"证明（搬迁前后该文件的行集合只差包装行）。
  */
 
-/* 「计提折旧」的期末处理卡与 btnDepVoucher 处理函数已于 2026-11-03 移除：
-   计提折旧只保留在「固定资产」页（index.html 的 btnAssetGenVoucher → S.depreciateMonth），
-   期末处理页不再提供生成入口，避免同一业务两个入口、两套提示口径。 */
+/* 「计提折旧」系统卡（2026-12-22 恢复）：与固定资产页 btnAssetGenVoucher 共用
+   js/common/asset-depr-flow.js 的同一套流程（顺序闸门 / 重新计提预检 / 锚点对齐确认 / 校准核对），
+   只传不同月份与刷新回调，两处行为与提示口径完全一致。 */
+async function onDepVoucher() {
+  var month = selMonth;
+  if (S.isPeriodClosed(month)) return showToast('该期已结账，请先反结账再操作', 'error');
+  return runAssetDepreciation(month, {
+    onChanged: function () { refreshSettle(); }
+  });
+}
 
 /* 「结转销售成本」功能已于 2026-11-03 整体下线（onCarryCost 一并删除）。
  * 下线依据见 store.js 中 costVoucherEstimate 处的说明：两本真实账套从未使用，且
@@ -351,7 +359,7 @@ function bindSettleEvents() {
       refreshSettle();
     });
   });
-  // 计提折旧卡与 btnDepVoucher 的绑定已随卡片移除（2026-11-03，入口只在「固定资产」页）
+  // 计提折旧卡按钮 btnDepVoucher 由 bindSystemCardButtons 在卡片重建后补绑（见 renderSettleCards）。
   // 结转销售成本按钮的事件绑定已随功能下线移除（2026-11-03）
   // 「转出未交增值税 / 计提附加税 / 计提所得税」三个按钮已随模板下线（2026-09-18）。
   // 真实账套从未使用增值税转出；附加税与所得税按「利润×税率」测算的金额与申报口径不符，
@@ -409,6 +417,8 @@ function renderCustomCards(procList, profitCard) {
     if (!a.preset && b.preset) return 1;
     return (a.id || '').localeCompare(b.id || '');
   });
+  // 系统卡（计提折旧 / 结转损益）永远排最前；3 列等宽网格里所有卡片都是 1 列同尺寸，
+  // 第一张自定义/预置模板卡由 CSS 强制从第 1 列起，另起一行不与系统卡同行。
   var insertAnchor = profitCard ? profitCard : procList.firstElementChild;
   customs.forEach(function (t) {
     var enabled = t.enabled !== false;
@@ -482,12 +492,12 @@ function renderCustomCards(procList, profitCard) {
  */
 
 /* ============================================================
- * 卡片统一模板 buildSettleCard：期末处理页所有卡片（结转损益 / 自定义·预置摊销）
+ * 卡片统一模板 buildSettleCard：期末处理页所有卡片（计提折旧 / 结转损益 / 自定义·预置摊销）
  * 共用同一套外壳，彻底消除「默认卡写死静态 HTML、自建卡 JS 动态生成」导致的格式漂移。
  * 内部统计/凭证字号/按钮的内部 ID 全部沿用旧静态卡的 ID（profitDone/profitTodo/profitVchNo、
  * btnReCarryForward…），故 renderSettleProfitCard / renderSettleVchNos /
  * renderSettleButtons 等既有填充逻辑一行都不必改。
- * 【2026-11-03】计提折旧卡已移除（该业务只在「固定资产」页，卡片与按钮一并删除）。
+ * 【2026-12-22】计提折旧卡恢复为系统默认卡（cardDepr → 模板 dep），数据由 renderSettleDeprCard 填充。
  * opts: { id?, system?, dataCustom?, dataId?, name, help?, preset?, disabled?,
  *         stats?:[{label,valId?,valText}], bodyHtml?, vchId?, vchText?,
  *         footButtons?:[{id?,text,cls?,dataAct?,display?}] }
@@ -504,6 +514,12 @@ function buildSettleCard(opts) {
   // 必须用 + 原样拼接，绝不能放进 ${} 再被 html 二次转义，否则会出现
   // &lt;div&gt;…&lt;/div&gt;、data-act=&quot;gen&quot; 这类失效（已被 verify_page_domain.js 抓到）。
   var presetTag = opts.preset ? html`<span class="settle-card-preset-tag">预置</span>` : '';
+  // 系统默认模板角标（结转损益 / 计提折旧）：一眼区分系统自带 vs 自定义/预置模板
+  var sysTag = opts.system ? html`<span class="settle-card-system-tag">系统默认</span>` : '';
+  // 系统默认模板无可配置项（始终启用、分录由系统生成），右上角不再显示「设置」，
+  // 由「系统默认」角标占据右上角位置；自定义/预置模板仍保留「设置」入口。
+  var settingOp = opts.system ? ''
+    : html`<span class="settle-card-op">` + html`<a class="settle-link" data-act="setting">设置</a>` + html`</span>`;
   var bodyHtml;
   if (opts.bodyHtml != null) {
     bodyHtml = opts.bodyHtml;   // 外部传入的合法 HTML，原样拼接
@@ -525,9 +541,7 @@ function buildSettleCard(opts) {
   var vchId = opts.vchId ? (' id="' + opts.vchId + '"') : '';
   var headHtml =
     html`<div class="settle-card-head">` +
-      html`<span class="settle-card-name">${opts.name}</span>` + presetTag +
-      html`<i class="settle-card-help" title="${opts.help || opts.name}">?</i>` +
-      html`<span class="settle-card-op">` + html`<a class="settle-link" data-act="setting">设置</a>` + html`</span>` +
+      html`<span class="settle-card-name">${opts.name}</span>` + presetTag + sysTag + settingOp +
     html`</div>`;
   var footHtml =
     '<div class="settle-card-foot"><span class="settle-vch"' + vchId + '>' + html`${opts.vchText || ''}` + '</span>' + footBtns + '</div>';
@@ -548,12 +562,13 @@ function applyCardEnabled(card, enabled) {
    （bindSettleEvents 在主流程里先于 renderSettleCards 执行，彼时卡片尚未生成，bindSettleEvents
     里的 onBtn 调用会落空，必须在此补绑，否则 重新结转/结转本年利润/利润分配 无响应。） */
 function bindSystemCardButtons() {
+  onBtn('btnDepVoucher', onDepVoucher);
   onBtn('btnReCarryForward', onReCarryForward);
   onBtn('btnCarryYearEnd', onCarryYearEnd);
   onBtn('btnProfitDist', onProfitDist);
 }
 
-/* 期末处理卡片：系统卡（结转损益）与自定义卡共用 buildSettleCard 统一模板，
+/* 期末处理卡片：系统卡（计提折旧 / 结转损益）与自定义卡共用 buildSettleCard 统一模板，
    每次刷新重建（新元素由 bindSettleEvents/bindSettleCards 自动重绑，旧元素丢弃，不会重复触发）。 */
 function renderSettleCards() {
   var procList = $('settleProcessCards');
@@ -561,6 +576,19 @@ function renderSettleCards() {
   // 移除上一次渲染的系统卡（避免重复叠加；自定义卡的清理在 renderCustomCards 内）
   procList.querySelectorAll('.settle-card[data-system]').forEach(function (el) { el.remove(); });
 
+  // 系统默认「计提折旧」卡（2026-12-22 恢复）：显示待计提资产数 / 本月应提折旧 / 凭证字号，
+  // 按钮走共享流程 runAssetDepreciation（与固定资产页 btnAssetGenVoucher 同一实现）。
+  var deprCard = buildSettleCard({
+    id: 'cardDepr', system: true, name: '计提折旧', help: '按固定资产卡片计提本月折旧并生成折旧凭证',
+    stats: [
+      { label: '待计提资产：', valId: 'deprDueCount', valText: '0 项' },
+      { label: '本月应提折旧：', valId: 'deprDueAmt', valText: '0.00' }
+    ],
+    vchId: 'depVchNo', vchText: '',
+    footButtons: [
+      { id: 'btnDepVoucher', text: '计提折旧', cls: 'btn-primary' }
+    ]
+  });
   var profitCard = buildSettleCard({
     id: 'cardProfit', system: true, name: '结转损益', help: '结转损益',
     stats: [
@@ -574,14 +602,54 @@ function renderSettleCards() {
       { id: 'btnProfitDist', text: '利润分配', cls: '', display: 'none' }
     ]
   });
-  // 顺序：结转损益首位，其次自定义/预置摊销（原生「结转损益永远在首位」语义保持不变）
-  // 【2026-11-03】计提折旧卡已移除（入口只在「固定资产」页），系统卡只剩结转损益。
-  procList.insertBefore(profitCard, procList.firstElementChild);
+  // 顺序与排版（2026-12-22）：
+  //   系统默认模板永远排最前：计提折旧 → 结转损益（正确操作顺序：先计提折旧，再结转损益；
+  //   若有摊销等自建模板，也应在结转损益之前完成）；
+  //   CSS 3 列等宽网格里系统卡与自建卡同为 1 列，自建模板由 CSS 强制另起一行，不与系统卡同行。
+  procList.insertBefore(deprCard, procList.firstElementChild);
+  if (deprCard.parentNode === procList) procList.insertBefore(profitCard, deprCard.nextSibling);
+  else procList.insertBefore(profitCard, procList.firstElementChild);
+  applyCardEnabled(deprCard, S.settleTplEnabled('dep'));
   applyCardEnabled(profitCard, S.settleTplEnabled('profit'));
-  // 动态渲染自定义/预置摊销模板卡片（插入到系统卡之后）
+  // 动态渲染自定义/预置摊销模板卡片（插入到系统卡之后，CSS 强制另起一行）
   renderCustomCards(procList, profitCard);
   // 系统卡按钮在卡片重建后才存在，于此处补绑（见 bindSystemCardButtons 注释）
   bindSystemCardButtons();
+}
+
+/* 计提折旧系统卡数据（2026-12-22）：待计提资产数 / 本月应提折旧 / 凭证字号（可点击打开凭证）/ 按钮态。
+   口径与结账检查、实际计提同源：S.assetDeprDue（含幂等保护/提满/清理/新购等跳过条件）。
+   凭证识别用 S._deprVoucherOf（贷方累计折旧判据），兼容历史自建模板生成的折旧凭证（kind 非 depr）。 */
+function renderSettleDeprCard(month) {
+  var card = $('cardDepr');
+  if (!card) return;
+  var dueCount = 0, dueAmt = 0;
+  (S.state.fixedAssets || []).forEach(function (fa) {
+    var amt = (typeof S.assetDeprDue === 'function') ? S.assetDeprDue(fa, month) : 0;
+    if (amt > 0) { dueCount++; dueAmt += amt; }
+  });
+  var cntEl = $('deprDueCount');
+  if (cntEl) cntEl.textContent = dueCount + ' 项';
+  var amtEl = $('deprDueAmt');
+  if (amtEl) amtEl.textContent = money(dueAmt);
+  var dv = (typeof S._deprVoucherOf === 'function') ? S._deprVoucherOf(month) : null;
+  var vEl = $('depVchNo');
+  if (vEl) {
+    if (!dv) vEl.textContent = '';
+    else {
+      var no = (dv.word || '记') + '-' + (dv.no != null ? dv.no : '');
+      var vchHtml = dv.id ? html`<a href="#" class="link-voucher" data-id="${dv.id}">${no}</a>` : html`${no}`;
+      vEl.innerHTML = vchHtml;
+    }
+  }
+  var closed = S.isPeriodClosed(month);
+  var btn = $('btnDepVoucher');
+  if (btn) {
+    btn.disabled = closed;
+    btn.textContent = closed ? '已计提' : (dv ? '重新计提' : '计提折旧');
+  }
+  card.classList.toggle('settle-card-done', !!dv || dueCount === 0);
+  card.classList.toggle('settle-card-nothing', dueCount === 0 && !dv);
 }
 
 /* 反结账页年份标签 */
@@ -599,8 +667,8 @@ function renderSettleChecklist(month, K, curDoneCount) {
     // 此前是硬编码 3 项、不看启用状态 —— 于是「结转销售成本」禁用后仍挂在清单上，
     // 看起来像禁用没生效。数据层 settleChecklist 已采用同一口径（禁用则不加入）。
     // cost（结转销售成本）项已随功能下线移除（2026-11-03）；
-    // dep（计提折旧）行 2026-11-03 移除：页面不再重复展示，改由下方 store.settleChecklist 的
-    // 'dep' 项统一给出（该项已改为无条件检查，且带「待计提资产数」这一更准确的口径）。
+    // 【2026-12-22】dep（计提折旧）恢复为系统模板后，检查项由下方 store.settleChecklist 按
+    // settleTplEnabled('dep') 统一给出（系统模板始终启用、不可停用），页面不重复渲染行。
     var rows = [
       { k: 'profit', name: '结转损益', kind: K.CARRY_PL, hint: '损益类科目结转' }
     ].filter(function (r) { return S.settleTplEnabled(r.k); });
@@ -648,7 +716,8 @@ function renderSettleVchNos(vs, K, kindVs) {
   };
   // id 必须与卡片模板里的 vchId 完全一致（曾用 profitVoucherNo，而 HTML 里是 profitVchNo ——
   // 不匹配导致 $() 取不到元素、凭证字号永远不显示，且不报任何错）。
-  // depVchNo / costVchNo 已随对应卡片/功能移除（2026-11-03）。
+  // depVchNo 由 renderSettleDeprCard 填（按「贷方累计折旧」识别，兼容历史模板生成的折旧凭证）；
+  // costVchNo 已随功能下线移除（2026-11-03）。
   filler('profitVchNo', K.CARRY_PL);
 }
 
@@ -811,6 +880,7 @@ function refreshSettle() {
   renderReopenYearLabel();
   renderSettleChecklist(month, K, curDoneCount);
   renderSettleVchNos(vs, K, kindVs);
+  renderSettleDeprCard(month);
   renderSettleProfitCard(curEst, curMonth);
   renderSettleButtons(vs, month, closed, curMonth, curVs, K, kindVs);
 }
@@ -959,12 +1029,16 @@ function snapshotSettleTemplate(t) {
   var o = {};
   Object.keys(t || {}).forEach(function (k) {
     if (k.charAt(0) === '_') return;                 // UI 临时态，不进账套
+    if (k === 'sysV') return;                        // 系统版本标记由下行统一写入
     var v = t[k];
     if (typeof v === 'function' || v === undefined) return;
     o[k] = v;
   });
   o.id = t.id;
   o.enabled = !!t.enabled;
+  // 系统模板（profit / dep）始终启用、不可停用，落盘一律锁定为 enabled=true；
+  // 并带 sysV=2 标记（区分旧版残留记录）。
+  if (isSystemSettleTmpl(t)) { o.enabled = true; o.sysV = 2; }
   return o;
 }
 function stateSettleTemplates() {
@@ -976,25 +1050,26 @@ function stateSettleTemplates() {
 }
 
 function defaultSettleTemplates() {
-  // 系统模板只剩「结转损益」一个。enabled 仅作为「账套里没有该模板记录」时的兜底初值。
-  /* 【dep 已于 2026-11-03 从模板设置移除】期末处理页的「计提折旧」卡先被删掉（生成折旧凭证的
-     唯一入口是「固定资产 → 计提折旧」，store.depreciateMonth 自带默认摘要，不读模板的
-     word/summaryText），模板里已无任何可配置项；再留在设置列表里只会让人以为这里还能生成折旧凭证。
-     结账清单里的「计提折旧」提示项**不再受模板开关控制**（store.settleChecklist 已改为无条件检查），
-     所以删掉模板不会让这条提醒消失，也不会留下没有消费者的开关。 */
+  // 系统模板：结转损益（profit）+ 计提折旧（dep，2026-12-22 恢复）。
+  // enabled 仅作为「账套里没有该模板记录」时的兜底初值；系统模板落盘/加载/迁移一律锁定 true（不可停用）。
+  /* 【dep 恢复为系统默认模板（2026-12-22）】「计提折旧」回到期末处理页作为系统卡，
+     与固定资产页共用 js/common/asset-depr-flow.js 的同一套流程；它没有用户可编辑的分录，
+     分录/摘要/凭证字由 store.depreciateMonth 统一生成；模板设置里只保留「启用」开关。
+     结账检查清单的 dep 项随之重新受该开关控制（store.settleChecklist）。 */
   return [
     // cost（结转销售成本）默认模板已下线（2026-11-03），不再预置
     // vat / surTax / incTax 三个默认模板已下线（2026-09-18），不再预置
     // targetSubj 留空 = 用「本年利润」科目角色（store.settleProfitTargetCode 解析，回退 3103）。
     // 旧版硬写 '3103'，会把已重映射本年利润科目的账套带偏（模板值优先于角色）。
-    { id: 'profit', name: '结转损益', enabled: true, summary: '结转损益类科目至本年利润', template: [], hasEntries: false, targetSubj: '', summaryText: '结转{month}损益', separate: true }
+    { id: 'profit', name: '结转损益', enabled: true, summary: '结转损益类科目至本年利润', template: [], hasEntries: false, targetSubj: '', summaryText: '结转{month}损益', separate: true },
+    { id: 'dep', name: '计提折旧', enabled: true, summary: '按固定资产卡片计提本月折旧并生成折旧凭证', template: [], hasEntries: false, sysV: 2 }
   ];
 }
 
-// 系统模板（仅 profit，跟账套无关；dep 2026-11-03 移除，cost 同日下线）；
+// 系统模板（profit / dep，跟账套无关；cost 2026-11-03 下线；fx 更早已下线）；
 // 其余模板随账套存放（存于 state.settleTemplates，删账套即随之消失）
 function isSystemSettleTmpl(t) {
-  return (t && t.id) === 'profit';
+  return (t && (t.id === 'profit' || t.id === 'dep'));
 }
 // 结账检查清单（store.settleChecklist）按它判断、卡片 checkbox 显示也按它，两处从此一致。
 function syncTplEnabledFromStore() {
@@ -1021,8 +1096,10 @@ function migrateLegacySettleTemplates() {
   if (Array.isArray(legacy) && legacy.length) {
     legacy.forEach(function (s) {
       if (!s || !s.id || s.id === 'fx') return;
-      if (s.id === 'dep') return;   // dep 模板 2026-11-03 移除：旧 localStorage 里的记录也不许复活
+      if (s.id === 'dep') return;   // dep 是系统模板（2026-12-22 恢复）：定义用默认骨架，不从旧 localStorage 迁移
       var snap = snapshotSettleTemplate(s);
+      // 系统模板始终启用（不可停用）：「结转损益 / 计提折旧」必须始终在结账页可见
+      if (isSystemSettleTmpl(s)) { snap.enabled = true; snap.sysV = 2; }
       var idx = idxOf(s.id);
       if (isSystemSettleTmpl(s)) {
         /* 系统模板：旧值里可能有用户设置（profit 的结转科目、摘要等）。
@@ -1052,16 +1129,13 @@ function loadSettleTemplates() {
   list.forEach(function (t) { byId[t.id] = t; });
   stateSettleTemplates().forEach(function (st) {
     if (!st || !st.id || st.id === 'fx') return;
-    /* dep 模板 2026-11-03 移除：账套里若还留着历史记录（添钰来客 enabled=true、绅蓝之星
-       enabled=false），一律不进列表 —— 否则会被下面「自定义模板」分支或默认骨架重新渲染出来。
-       记录本身不动（下次保存模板时会随之落盘，属自然淘汰，不影响 schemaVersion）。 */
-    if (st.id === 'dep') return;
     var cur = byId[st.id];
     if (cur) {
-      // 系统模板：默认值为骨架，业务参数取账套；enabled 也以账套为准（没写过则保留默认）
-      var keep = (st.enabled === undefined) ? cur.enabled : !!st.enabled;
+      // 系统模板（profit / dep）：默认值为骨架，业务参数取账套；
+      // enabled 始终锁定为 true（系统模板不可停用，保证结账页始终显示）
       Object.assign(cur, st);
-      cur.enabled = keep;
+      cur.enabled = true;
+      cur.sysV = 2;
       return;
     }
     // 自定义/凭证模板：必须有完整分录定义才进列表
@@ -1110,7 +1184,9 @@ function renderSettleTmplTree() {
   var enHtml = [], vchHtml = [], disHtml = [];
   settleTmplList.forEach(function (t) {
     var cls = 'stm-item' + (t.id === settleTmplSelectedId ? ' select' : '') + (t.custom ? ' stm-custom' : '');
-    var li = html`<li class="${cls}" data-id="${t.id}"><span class="stm-check${t.enabled ? ' is-on' : ''}"></span><span class="stm-name">${t.name}</span></li>`;
+    // 系统默认模板（结转损益 / 计提折旧）在列表里挂「系统默认」角标，与自建模板一眼区分
+    var sysBadge = isSystemSettleTmpl(t) ? html`<span class="stm-badge">系统默认</span>` : '';
+    var li = html`<li class="${cls}" data-id="${t.id}"><span class="stm-check${t.enabled ? ' is-on' : ''}"></span><span class="stm-name">${t.name}</span>${sysBadge}</li>`;
     if (t.fromVchTpl) vchHtml.push(li);    // 录凭证页保存的模板 → 独立分组
     else if (t.enabled) enHtml.push(li);   // 启用
     else disHtml.push(li);                  // 禁用
@@ -1144,10 +1220,10 @@ function selectSettleTemplate(id, t0) {
     var sysExtra0 = $('settleTmplSystemExtra'); if (sysExtra0) sysExtra0.style.display = 'none';
     editingCustomId = id;
     // 把当前模板的分录加载到 newTplRows 供 renderNewTplRows 使用
-    newTplRows = (t.template || []).map(function (r) { return tplToUiRow(r, t.ruleType); });
+    newTplRows = (t.template || []).map(function (r) { return tplToUiRow(r); });
     if (!newTplRows.length) newTplRows = [
-      { summary: '', code: '', dc: 'D', amount: 0, ratio: 0 },
-      { summary: '', code: '', dc: 'C', amount: 0, ratio: 0 }
+      { summary: '', code: '', dc: 'D', amount: 0 },
+      { summary: '', code: '', dc: 'C', amount: 0 }
     ];
     renderNewTplRows();
   } else {
@@ -1155,8 +1231,8 @@ function selectSettleTemplate(id, t0) {
     var custExtra2 = $('settleTmplCustomExtra'); if (custExtra2) custExtra2.style.display = 'none';
     var sysExtra = $('settleTmplSystemExtra'); if (sysExtra) sysExtra.style.display = '';
     // 全部子项先隐藏，再按模板 id 逐个显示
-    // 只有 profit 还有系统参数区；vat/surTax/incTax（2026-09-18）、cost（2026-11-03）、
-    // dep（2026-11-03 从模板设置移除）均已下线
+    // 只有 profit 还有系统参数区；vat/surTax/incTax（2026-09-18）、cost（2026-11-03）已下线；
+    // dep（2026-12-22 恢复为系统模板）无可配置子项（凭证日期/字/摘要由系统固定生成，表单里隐藏）。
     var show = {
       profit: { profitTarget: true, summaryText: true, separate: true }
     }[t.id] || {};
@@ -1205,7 +1281,14 @@ function fillSettleTmplForm(t) {
   if (delBtn) delBtn.style.display = (t.custom || t.preset) ? '' : 'none';
   // 系统模板角标：随标题一起，仅系统模板显示
   var fbadge = $('settleTmplFormBadge'); if (fbadge) fbadge.style.display = isSystem ? '' : 'none';
-  var en = $('settleTmplFormEnabled'); if (en) en.checked = !!t.enabled;
+  var en = $('settleTmplFormEnabled');
+  if (en) {
+    /* 系统模板（profit / dep）始终启用、不可停用：禁用开关并锁定为勾选，
+       保证「结转损益 / 计提折旧」始终显示在结账页（财务人员不会找不到而自建模板）。 */
+    en.checked = isSystem ? true : !!t.enabled;
+    en.disabled = isSystem;
+    en.title = isSystem ? '系统默认模板，始终启用，不可停用' : '';
+  }
   var wd = $('settleTmplFormWord'); if (wd) { if (!wd.options.length) fillWordOptions(wd); wd.value = t.word || '记'; }
   // 凭证日期：系统模板显示真实计算日期（如 2026-08-31）并锁定；自定义/预置保留下拉可选
   var dt = $('settleTmplFormDate');
@@ -1217,6 +1300,10 @@ function fillSettleTmplForm(t) {
   }
   if (dt) dt.style.display = isSystem ? 'none' : '';
   var sm = $('settleTmplSummaryText'); if (sm) { sm.value = t.summaryText || ''; sm.readOnly = false; if (sm.classList) sm.classList.remove('stm-name-ro'); sm.placeholder = isSystem ? '留空则按系统规则自动生成摘要' : '留空则用模板名称作为默认摘要'; }
+  /* dep（计提折旧）系统模板没有可配置项（凭证字 / 摘要 / 日期 / 分录均由 store.depreciateMonth
+     统一生成，不读模板字段）：隐藏整个通用卡片头，模板设置里只留「启用」开关。 */
+  var cardHd = formPanel.querySelector ? formPanel.querySelector('.stm-card-hd') : null;
+  if (cardHd) cardHd.style.display = (t.id === 'dep') ? 'none' : '';
 
   // 结转销售成本专属参数区（settleTmplCostExtra）已随功能下线移除（2026-11-03）
 }
@@ -1272,60 +1359,24 @@ function saveSettleTemplate(id, data) {
 var newTplRows = [];
 var editingCustomId = null; // 新建面板当前编辑的自定义模板 id；null = 新建
 
-// 行模型 {summary, code, dc:'D'|'C', amount, ruleType} → 落盘 {summary, code, dr, cr, ruleType}
-// 取数规则（四选一）
-// 'none'       → 不设置取数（金额在模板分录里手填固定值，生成时带出，如每月固定电话费 500）
-// 'manual'     → 按统一金额(手填)分摊（模板级 totalAmount × 每行 ratio）
-// 'subject'    → 按统一金额(科目余额)分摊（S.subjectEndBalance × 每行 ratio）
-// 'per_row'    → 按凭证分录逐行指定（每行独立填 amount）
-var RULE_OPTIONS = [
-  { key: 'none',    label: '不设置取数' },
-  { key: 'manual',  label: '按统一金额(手填金额)分摊' },
-  { key: 'subject', label: '按统一金额(任一科目金额)分摊' },
-  { key: 'per_row', label: '按凭证分录逐行指定' }
-];
-function normRuleType(v) {
-  var s = String(v == null ? '' : v).trim();
-  // 老数据兼容：fixed → per_row，balance/amount/formula → per_row（降级处理）
-  if (s === 'fixed' || s === 'per_row') return 'per_row';
-  if (s === 'none' || s === 'manual' || s === 'subject') return s;
-  if (s === 'balance' || s === 'amount' || s === 'formula') return 'per_row';
-  return 'none'; // 默认：不设置取数
-}
-
-// 行模型 → 落盘模型（统一走 buildSettleTmplRow）
-// ⚠️ 分支必须按【模板的 ruleType】判断，不能按 `r.ratio != null` 判断 ——
-// tplToUiRow 读回时总会给 ratio 赋数字（非分摊模板赋 0），而 `0 != null` 恒为真，
-// 于是"手填金额"的行会被当成分摊行，amount 被静默丢掉 ——
-// 表现就是「自定义模板里填了金额，保存后不生效（金额永远是 0）」。
-function uiRowToTpl(r, ruleType) {
-  var rt = normRuleType(r.ruleType || ruleType || 'none');
-  var o;
-  if (rt === 'manual' || rt === 'subject') {
-    // 分摊规则：只存 ratio（百分比小数，如 0.3 表示 30%）
-    o = buildSettleTmplRow({ summary: r.summary, code: String(r.code || '').trim(), dr: 0, cr: 0 });
-    o.ratio = U.num(r.ratio);
-  } else {
-    // 不设置取数 / 逐行指定：存 dc + amount → 拆成 dr/cr
-    var a = U.num(r.amount);
-    o = buildSettleTmplRow({ summary: r.summary, code: String(r.code || '').trim(), dr: r.dc === 'C' ? 0 : a, cr: r.dc === 'C' ? a : 0 });
-  }
+// 行模型 {summary, code, dc:'D'|'C', amount} → 落盘 {summary, code, dr, cr}
+// 【2026-12-22 精简】取数规则（manual/subject/per_row）及配置入口已整体下线：
+// 模板金额一律逐行手填固定值。两本真实账套已核实 ruleType 全是 undefined/none、零 ratio 分录，
+// 故数据层分支一并删除，只留这一条口径。
+function uiRowToTpl(r) {
+  var a = U.num(r.amount);
+  var o = buildSettleTmplRow({ summary: r.summary, code: String(r.code || '').trim(), dr: r.dc === 'C' ? 0 : a, cr: r.dc === 'C' ? a : 0 });
   o.dc = r.dc || 'D';
   return o;
 }
-// 落盘模型 → 行模型（读 ruleType 决定用 ratio 还是 amount）
-function tplToUiRow(r, ruleType) {
-  ruleType = normRuleType(ruleType);
-  var base = { summary: r.summary || '', code: r.code || '', dc: r.dc || ((U.num(r.cr) > 0 && U.num(r.dr) <= 0) ? 'C' : 'D') };
-  if (ruleType === 'manual' || ruleType === 'subject') {
-    base.ratio = r.ratio != null ? U.num(r.ratio) : 0;
-    base.amount = 0;
-  } else {
-    var dr = U.num(r.dr), cr = U.num(r.cr);
-    base.amount = (cr > 0 && dr <= 0) ? cr : dr;
-    base.ratio = 0;
-  }
-  return base;
+// 落盘模型 → 行模型
+function tplToUiRow(r) {
+  var dr = U.num(r.dr), cr = U.num(r.cr);
+  return {
+    summary: r.summary || '', code: r.code || '',
+    dc: r.dc || ((cr > 0 && dr <= 0) ? 'C' : 'D'),
+    amount: (cr > 0 && dr <= 0) ? cr : dr
+  };
 }
 
 function _tmplAmt(v) { var n = U.num(v); return n ? tmplMoney(round2(n)) : ''; }
@@ -1333,9 +1384,6 @@ function _tmplAmt(v) { var n = U.num(v); return n ? tmplMoney(round2(n)) : ''; }
 function renderNewTplRows() {
   var tb = $('settleTmplNewBody');
   if (!tb) return;
-  // 当前模板的 ruleType（决定金额列显示什么）
-  var curTpl = findSettleTemplate(settleTmplSelectedId);
-  var ruleType = normRuleType(curTpl ? curTpl.ruleType : 'none');
   // 预查科目名称表
   var subjMap = {};
   try { (S.subjects ? S.subjects() : []).forEach(function (s) { subjMap[String(s.code)] = s.name; }); } catch(e) {}
@@ -1343,16 +1391,8 @@ function renderNewTplRows() {
   newTplRows.forEach(function (r, i) {
     var name = subjMap[String(r.code || '')];
     var codeText = r.code ? (name ? r.code + ' ' + name : r.code) : '';
-    // 金额列：按 ruleType 切换显示
-    var amtCell;
-    if (ruleType === 'manual' || ruleType === 'subject') {
-      // 分摊规则：显示比例输入框（百分比）
-      var pctVal = r.ratio != null ? (round2(r.ratio * 100)) : '';
-      amtCell = html`<div class="tmpl-amount-wrap"><input class="tmpl-cell-inp" data-f="ratio" value="${pctVal}" placeholder="0">%</div>`;
-    } else {
-      // 不设置取数 / 逐行指定：金额输入框（金额在模板里手填，生成时带出）
-      amtCell = html`<input class="tmpl-cell-inp" data-f="amount" value="${_tmplAmt(r.amount)}" placeholder="0.00">`;
-    }
+    // 金额列：逐行手填固定金额（金额在模板里手填，生成时带出）
+    var amtCell = html`<input class="tmpl-cell-inp" data-f="amount" value="${_tmplAmt(r.amount)}" placeholder="0.00">`;
     out += html`<tr data-idx="${i}"><td class="col-op"><span class="tmpl-op tmpl-op-add" data-op="add" title="在下方插入一行"></span><span class="tmpl-op tmpl-op-del" data-op="del" title="删除本行"></span></td><td><input class="tmpl-cell-inp" data-f="summary" value="${r.summary}" placeholder="摘要"></td><td><span class="tmpl-subj-wrap"><input class="tmpl-cell-inp" data-f="code" value="${codeText}" placeholder="输入科目编码或名称"><span class="tmpl-subj-bal" data-i="${i}"></span></span></td><td class="col-dc"><span class="tmpl-dc-toggle" data-f="dc" data-dc="${r.dc}">${S.dirName(r.dc)}</span></td><td class="col-amount">${amtCell}</td></tr>`;
   });
   tb.innerHTML = out;
@@ -1415,11 +1455,11 @@ function bindNewTplBodyEvents() {
     if (isNaN(idx) || !newTplRows[idx]) return;
     if (op === 'del') {
       newTplRows.splice(idx, 1);
-      if (!newTplRows.length) newTplRows.push({ summary: '', code: '', dc: 'D', amount: 0, ratio: 0 });
+      if (!newTplRows.length) newTplRows.push({ summary: '', code: '', dc: 'D', amount: 0 });
     } else {
       // 在当前行下方插入，默认方向：上一行是借则插贷，否则插借（一借一贷配对）
       var prevDc = newTplRows[idx] ? newTplRows[idx].dc : 'D';
-      newTplRows.splice(idx + 1, 0, { summary: '', code: '', dc: prevDc === 'D' ? 'C' : 'D', amount: 0, ratio: 0 });
+      newTplRows.splice(idx + 1, 0, { summary: '', code: '', dc: prevDc === 'D' ? 'C' : 'D', amount: 0 });
     }
     renderNewTplRows();
   });
@@ -1448,13 +1488,13 @@ function bindNewTplBodyEvents() {
     if (!tr) return;
     e.preventDefault();
     if (f === 'summary') { var c = tr.querySelector('input[data-f="code"]'); if (c) c.focus(); return; }
-    if (f === 'code') { var a = tr.querySelector('input[data-f="amount"], input[data-f="ratio"]'); if (a) a.focus(); return; }
-    if (f === 'amount' || f === 'ratio') {
+    if (f === 'code') { var a = tr.querySelector('input[data-f="amount"]'); if (a) a.focus(); return; }
+    if (f === 'amount') {
       el.blur();                                   // 先失焦：格式化金额并写回行模型
       var idx = parseInt(tr.getAttribute('data-idx'), 10);
       var cur = newTplRows[idx] || {};
       if (!tr.nextElementSibling && String(cur.code || '').trim()) {
-        newTplRows.push({ summary: '', code: '', dc: cur.dc === 'D' ? 'C' : 'D', amount: 0, ratio: 0 });
+        newTplRows.push({ summary: '', code: '', dc: cur.dc === 'D' ? 'C' : 'D', amount: 0 });
         renderNewTplRows();
         var tb2 = $('settleTmplNewBody');
         var ntr = tb2 ? tb2.querySelectorAll('tr')[newTplRows.length - 1] : null;
@@ -1485,28 +1525,14 @@ function syncTplRowFromInput(el) {
   }
   else if (f === 'dc') r.dc = (el.value === 'C') ? 'C' : 'D';
   else if (f === 'amount') r.amount = U.num(String(el.value || '').replace(/[,¥\s]/g, ''));
-  else if (f === 'ratio') r.ratio = round2(U.num(String(el.value || '').replace(/[,¥\s%]/g, '')) / 100);
   updateNewTplTotal();
 }
 
-// 合计提示：按 ruleType 切换显示
+// 合计提示：借贷平衡（金额在模板里逐行手填）
 function updateNewTplTotal() {
   var tb = $('settleTmplNewBody'); if (!tb) return;
-  var curTpl = findSettleTemplate(settleTmplSelectedId);
-  var ruleType = normRuleType(curTpl ? curTpl.ruleType : 'none');
   var out = $('settleTmplNewTotal');
   if (!out) return;
-
-  if (ruleType === 'manual' || ruleType === 'subject') {
-    // 分摊规则：显示比例合计
-    var ratioSum = round2(newTplRows.reduce(function (s, r) { return s + U.num(r.ratio); }, 0));
-    out.innerHTML = html`比例合计 <b>${round2(ratioSum * 100)}%</b>　${Math.abs(ratioSum - 1) < 0.005
-      ? html`<span style="color:var(--ty-green)">分摊完整 ✓</span>`
-      : html`<span style="color:var(--ty-red)">合计 ≠ 100%，请检查分摊比例</span>`}`;
-    return;
-  }
-  // 不设置取数 / 逐行指定：借贷平衡（金额在模板里手填）
-  // per_row：借贷平衡
   var dr = 0, cr = 0;
   newTplRows.forEach(function (r) { var a = U.num(r.amount); if (r.dc === 'C') cr += a; else dr += a; });
   dr = round2(dr); cr = round2(cr);
@@ -1548,99 +1574,14 @@ function openDcPopover(idx, anchor) {
   setTimeout(function () { document.addEventListener('click', _dcPopDocClick, true); }, 0);
 }
 
-// 模板级取数规则 popover（表头「设置」链接触发）
-function openTplRulePopover(anchor) {
-  closeTplRowSettingPopover();
-  var tpl = findSettleTemplate(settleTmplSelectedId) || {};
-  var curRule = normRuleType(tpl.ruleType || 'none');
-
-  var pop = document.createElement('div');
-  pop.className = 'tmpl-setting-popover';
-  pop.innerHTML = html`<div class="tmpl-setting-row"><span class="tmpl-setting-label">取数规则：</span><select class="tmpl-setting-sel" id="tmplPopRule">${RULE_OPTIONS.map(function (o) { return html`<option value="${o.key}"${curRule === o.key ? ' selected' : ''}>${o.label}</option>`; })}</select></div><div id="tmplPopExtra"></div><div class="tmpl-setting-actions"><button class="btn btn-sm" id="tmplPopCancel">取消</button><button class="btn btn-sm btn-primary" id="tmplPopOk">确定</button></div>`;
-  document.body.appendChild(pop);
-
-  // 动态渲染 extra 区域
-  function renderExtra(rule) {
-    var box = pop.querySelector('#tmplPopExtra');
-    if (!box) return;
-    var h = '';
-    if (rule === 'manual') {
-      var ta = U.num(tpl.totalAmount);
-      h += html`<div class="tmpl-setting-row"><span class="tmpl-setting-label">统一金额：</span><input class="tmpl-setting-inp" id="tmplPopTotal" value="${ta ? tmplMoney(ta) : ''}" placeholder="如 5000.00" style="width:140px"></div><div class="tmpl-setting-hint" style="font-size:var(--fs-md);color:var(--ty-text-3)">将按下方各行比例分摊此金额</div>`;
-    } else if (rule === 'subject') {
-      var sc = tpl.sourceSubject || '';
-      var subjMap = {};
-      try { (S.subjects ? S.subjects() : []).forEach(function (s) { subjMap[String(s.code)] = s; }); } catch(e) {}
-      var sn = sc && subjMap[sc] ? (sc + ' ' + subjMap[sc].name) : sc;
-      h += html`<div class="tmpl-setting-row"><span class="tmpl-setting-label">取金额科目：</span><input class="tmpl-setting-inp" id="tmplPopSubj" value="${sn}" placeholder="输入科目编码或名称" style="width:180px"></div><div class="tmpl-setting-row"><span class="tmpl-setting-label">取数方式：</span><select class="tmpl-setting-sel" id="tmplPopDir" style="width:140px"><option value="end_balance"${!tpl.sourceDirection || tpl.sourceDirection === 'end_balance' ? ' selected' : ''}>期末余额</option><option value="period_dr"${tpl.sourceDirection === 'period_dr' ? ' selected' : ''}>本期借方发生额</option><option value="period_cr"${tpl.sourceDirection === 'period_cr' ? ' selected' : ''}>本期贷方发生额</option></select></div><div class="tmpl-setting-hint" style="font-size:var(--fs-md);color:var(--ty-text-3)">将按下方各行比例分摊该科目金额</div>`;
-    } else if (rule === 'per_row') {
-      h += html`<div class="tmpl-setting-hint" style="font-size:var(--fs-md);color:var(--ty-text-3);margin:4px 0 8px">在下方表格每行独立填写金额</div>`;
-    } else { // none
-      h += html`<div class="tmpl-setting-hint" style="font-size:var(--fs-md);color:var(--ty-text-3);margin:4px 0 8px">金额在下方表格每行手填，生成凭证时直接带出（适用于每月固定计提，如电话费 500）</div>`;
-    }
-    box.innerHTML = h;
-    // subject 规则：绑定 SubjectPicker
-    if (rule === 'subject') {
-      var subjInp = pop.querySelector('#tmplPopSubj');
-      if (subjInp) bindSubjectPicker(subjInp, {
-        onPick: function (code, s) { subjInp.value = s && s.name ? (code + ' ' + s.name) : code; }
-      });
-    }
-  }
-  renderExtra(curRule);
-  pop.querySelector('#tmplPopRule').addEventListener('change', function () { renderExtra(this.value); });
-
-  // 定位
-  var rect = anchor.getBoundingClientRect();
-  pop.style.top = (rect.bottom + 4) + 'px';
-  pop.style.left = Math.max(8, rect.right - 260) + 'px';
-
-  // 保存
-  pop.querySelector('#tmplPopOk').addEventListener('click', function () {
-    var rule = pop.querySelector('#tmplPopRule').value;
-    var t = findSettleTemplate(settleTmplSelectedId);
-    if (!t) { closeTplRowSettingPopover(); return; }
-    t.ruleType = normRuleType(rule);
-    // 按规则读额外字段
-    if (rule === 'manual') {
-      var taEl = pop.querySelector('#tmplPopTotal');
-      t.totalAmount = U.num(String(taEl ? taEl.value : '').replace(/[,¥\s]/g, ''));
-      t.sourceSubject = '';
-    } else if (rule === 'subject') {
-      var saEl = pop.querySelector('#tmplPopSubj');
-      var raw = String(saEl ? saEl.value : '').trim();
-      t.sourceSubject = raw.split(/\s+/)[0] || raw;
-      var drEl = pop.querySelector('#tmplPopDir');
-      t.sourceDirection = drEl ? drEl.value : 'end_balance';
-      t.totalAmount = 0;
-    } else {
-      t.totalAmount = 0; t.sourceSubject = ''; t.sourceDirection = '';
-    }
-    persistSettleTemplates();
-    closeTplRowSettingPopover();
-    showToast('取数规则已更新：' + RULE_OPTIONS.filter(function (o) { return o.key === rule; })[0].label);
-    renderNewTplRows();
-    updateNewTplTotal();
-  });
-  pop.querySelector('#tmplPopCancel').addEventListener('click', closeTplRowSettingPopover);
-  setTimeout(function () { document.addEventListener('click', _tplPopDocClick, true); }, 0);
-}
-function _tplPopDocClick(e) {
-  if (!e.target.closest('.tmpl-setting-popover')) closeTplRowSettingPopover();
-}
-function closeTplRowSettingPopover() {
-  document.removeEventListener('click', _tplPopDocClick, true);
-  var pop = document.querySelector('.tmpl-setting-popover');
-  if (pop) pop.remove();
-}
+// 【2026-12-22】模板级取数规则 popover（openTplRulePopover / _tplPopDocClick /
+// closeTplRowSettingPopover）已整体下线删除。金额固定逐行手填，数据层分摊分支一并移除；
+// 两本真实账套已核实无分摊模板，无需兼容。
 
 // 收集有效分录（有科目编码的行）
 function collectCustomTplRows() {
-  // 带上当前模板的 ruleType：决定每行存「比例」还是存「金额」（详见 uiRowToTpl）
-  var curTpl = findSettleTemplate(settleTmplSelectedId);
-  var ruleType = normRuleType(curTpl ? curTpl.ruleType : 'none');
   return newTplRows.filter(function (r) { return String(r.code || '').trim(); })
-    .map(function (r) { return uiRowToTpl(r, ruleType); });
+    .map(function (r) { return uiRowToTpl(r); });
 }
 
 // 分录校验：只要有金额，就必须一借一贷且借贷相等
@@ -1654,80 +1595,39 @@ function validateCustomTplRows(rows) {
   return '';
 }
 
-// 由模板分录生成凭证（支持四种取数规则）
+// 由模板分录生成凭证（金额逐行手填固定值）
 function genVoucherFromTpl(t, silent) {
   if (!t) return false;
+  /* 【2026-12-22】阻止自建折旧模板：分录含「贷方累计折旧」的模板（如绅蓝之星
+     custom_1797297049434「计提固定资产折旧」）不允许再生成凭证 —— 折旧必须走系统
+     按卡片计算的流程，否则卡片锚点/累计折旧/防重复守卫全部脱节。
+     不自动删模板，由用户确认后自行删除（提示里明确说明）。 */
+  if (typeof S.isDeprVoucherTemplate === 'function' && S.isDeprVoucherTemplate(t)) {
+    if (!silent) showToast('请使用系统自带的「计提折旧」或固定资产页的「计提折旧」功能。', 'error');
+    return false;
+  }
   var month = selMonth;
   if (S.isPeriodClosed(month)) { if (!silent) showToast('该期已结账，请先反结账再操作', 'error'); return false; }
-  var ruleType = normRuleType(t.ruleType || 'none');
   var rows = (t.template || []).filter(function (r) { return String(r.code || '').trim(); });
-  if (rows.length < 2) { if (!silent) showToast('模板「' + t.name + '」分录不完整：至少需要一借一贷两行，请先在「设置」里补全', 'error'); return false; }
+  if (rows.length < 2) { if (!silent) showToast('模板「' + t.name + '」分录不完整：至少需要一借一贷两行，请补全', 'error'); return false; }
 
-  // ── 第一步：按 ruleType 计算每行的真实金额 ──
+  // ── 第一步：逐行读手填金额（模板分录 dr/cr），并校验借贷平衡 ──
   var computed = rows.map(function (r) {
-    return { code: r.code, summary: r.summary || t.summary || t.name, dc: r.dc || 'D', dr: 0, cr: 0 };
+    return { code: r.code, summary: r.summary || t.summary || t.name, dc: r.dc || 'D', dr: U.num(r.dr), cr: U.num(r.cr) };
   });
-  var totalAmount = 0;
-  var srcLabel = '';
+  var totalAmount = round2(computed.reduce(function (s, e) { return s + e.dr; }, 0));
+  var crSum = round2(computed.reduce(function (s, e) { return s + e.cr; }, 0));
+  if (!totalAmount) { if (!silent) showToast('模板「' + t.name + '」尚未填写分录金额，请先填金额', 'error'); return false; }
+  if (Math.abs(totalAmount - crSum) >= 0.005) { if (!silent) showToast('模板「' + t.name + '」借贷不平（借 ' + tmplMoney(totalAmount) + ' / 贷 ' + tmplMoney(crSum) + '），请修正模板', 'error'); return false; }
 
-  if (ruleType === 'none' || ruleType === 'per_row') {
-    // 不设置取数 / 逐行指定：直接读每行的 dr/cr（金额在模板分录里手填，生成时带出）
-    computed.forEach(function (e, i) {
-      e.dr = U.num(rows[i].dr); e.cr = U.num(rows[i].cr);
-    });
-    totalAmount = round2(computed.reduce(function (s, e) { return s + e.dr; }, 0));
-    if (!totalAmount) { if (!silent) showToast('模板「' + t.name + '」尚未填写分录金额，请先在「设置」里填金额', 'error'); return false; }
-    var crSum = round2(computed.reduce(function (s, e) { return s + e.cr; }, 0));
-    if (Math.abs(totalAmount - crSum) >= 0.005) { if (!silent) showToast('模板「' + t.name + '」借贷不平（借 ' + tmplMoney(totalAmount) + ' / 贷 ' + tmplMoney(crSum) + '），请先修正模板', 'error'); return false; }
-
-  } else if (ruleType === 'manual') {
-    // 按统一金额(手填)分摊
-    totalAmount = U.num(t.totalAmount);
-    if (!totalAmount) { if (!silent) showToast('请先在「设置」里填统一金额', 'error'); return false; }
-    srcLabel = '手填金额 ' + tmplMoney(totalAmount);
-
-  } else {
-    // 按统一金额(科目金额)分摊
-    var srcCode = String(t.sourceSubject || '').trim();
-    if (!srcCode || !S.subject(srcCode)) { if (!silent) showToast('请先在「设置」里指定取金额科目', 'error'); return false; }
-    var dir = t.sourceDirection || 'end_balance';
-    if (dir === 'end_balance') {
-      // store 取数返回的是内部定点整数（0.0001 元），模板域用「元」→ 经 U.yuan 换算
-      totalAmount = Math.abs(U.yuan(S.subjectEndBalance(srcCode, month)));
-    } else {
-      var pa = S.subjectPeriodAmount(srcCode, month);
-      totalAmount = (dir === 'period_dr') ? U.yuan(pa.dr) : U.yuan(pa.cr);
-    }
-    if (!totalAmount) { if (!silent) showToast('科目「' + srcCode + '」当期无可用金额', 'error'); return false; }
-    srcLabel = S.subject(srcCode).name + ' ' + tmplMoney(totalAmount);
-  }
-
-  // ── 第二步：分摊规则（manual / subject） → 算每行金额 ──
-  if (ruleType === 'manual' || ruleType === 'subject') {
-    // 校验比例合计
-    var ratioSum = round2(rows.reduce(function (s, r) { return s + U.num(r.ratio); }, 0));
-    if (Math.abs(ratioSum - 1) >= 0.005) { if (!silent) showToast('分摊比例合计需等于 100%（当前 ' + round2(ratioSum * 100) + '%），请修正模板', 'error'); return false; }
-    // 按比例算金额，最后一行补差额防浮点误差
-    var allocated = 0;
-    computed.forEach(function (e, i) {
-      if (i < computed.length - 1) {
-        var amt = round2(totalAmount * U.num(rows[i].ratio));
-        allocated += amt;
-      } else {
-        var amt = round2(totalAmount - allocated);
-      }
-      if (e.dc === 'C') e.cr = amt; else e.dr = amt;
-    });
-  }
-
-  // ── 第三步：科目存在性检查 ──
+  // ── 第二步：科目存在性检查 ──
   var missing = [];
   computed.forEach(function (e) {
     if (!S.subject(e.code) && missing.indexOf(e.code) < 0) missing.push(e.code);
   });
-  if (missing.length) { if (!silent) showToast('模板里的科目在当前账套不存在：' + missing.slice(0, 5).join('、') + '，请先在「设置」里改掉', 'error'); return false; }
+  if (missing.length) { if (!silent) showToast('模板里的科目在当前账套不存在：' + missing.slice(0, 5).join('、') + '，请修正模板', 'error'); return false; }
 
-  // ── 第四步：生成凭证 ──
+  // ── 第三步：生成凭证 ──
   var entries = computed.map(function (e) {
     var s = S.subject(e.code);
     return { code: e.code, name: s ? s.name : '', summary: e.summary, dr: e.dr, cr: e.cr };
@@ -1735,8 +1635,7 @@ function genVoucherFromTpl(t, silent) {
   var rr = genOnceVoucher(month, 'settleTpl:' + t.id, t.summaryText || t.summary || t.name, entries, t.word || '记', tmplVoucherDate(month, t));
   if (!rr.ok) { if (!silent) showToast(rr.msg, 'error'); return false; }
   if (!silent) {
-    var baseMsg = srcLabel ? ('来源：' + srcLabel + '　') : '';
-    showToast('已生成凭证 ' + (rr.v.word || '记') + '-' + rr.v.no + '（' + t.name + ' ' + tmplMoney(totalAmount) + '）　' + baseMsg);
+    showToast('已生成凭证 ' + (rr.v.word || '记') + '-' + rr.v.no + '（' + t.name + ' ' + tmplMoney(totalAmount) + '）');
     refreshSettle();
     syncAll();
   }
@@ -1770,7 +1669,9 @@ function saveSettleTmplForm() {
   if (!t) return;
   // 从 input 读模板名称（仅自定义/预置模板可改名）
   var nm = $('settleTmplFormName'); if ((t.custom || t.preset) && nm && nm.value.trim()) t.name = nm.value.trim();
-  var en = $('settleTmplFormEnabled'); if (en) t.enabled = en.checked;
+  // 系统模板（profit / dep）始终启用、不可停用（开关在 fillSettleTmplForm 里已置灰）
+  var en = $('settleTmplFormEnabled');
+  if (en) t.enabled = isSystemSettleTmpl(t) ? true : en.checked;
   var wd = $('settleTmplFormWord'); if (wd) t.word = wd.value || '记';
   // cost 模板参数收集已随功能下线移除（2026-11-03）
   // 系统模板通用参数（profit / dep；vat / surTax / incTax 已下线 2026-09-18）
@@ -1787,6 +1688,14 @@ function saveSettleTmplForm() {
     var rows = collectCustomTplRows();
     var bad = validateCustomTplRows(rows);
     if (bad) { showToast(bad, 'error'); return false; }
+    /* 【2026-12-22】不允许保存「自建折旧模板」（分录贷方含累计折旧科目）：
+       从源头阻止财务再建一个固定金额的计提折旧模板 —— 折旧统一由系统按卡片计提
+       （结账 → 期末处理「计提折旧」/ 固定资产页），避免卡片与总账脱节。 */
+    if (typeof S.isDeprVoucherTemplate === 'function'
+      && S.isDeprVoucherTemplate({ id: t.id, name: t.name, custom: true, template: rows })) {
+      showToast('不能保存：分录贷方使用了「累计折旧」科目，属于自建折旧模板。固定资产折旧请使用系统自带的「计提折旧」自动生成，无需自建模板；如账套里已有此类模板，请删除它。', 'error');
+      return false;
+    }
     t.template = rows;
     t.hasEntries = rows.length > 0;
     // 预置摊销模板：用摘要作为默认名称（如果未显式改过）
@@ -1804,6 +1713,8 @@ var _tmplEnCb = $('settleTmplFormEnabled');
 if (_tmplEnCb) _tmplEnCb.addEventListener('change', function () {
   var t = findSettleTemplate(settleTmplSelectedId);
   if (!t) return;
+  // 系统模板（结转损益 / 计提折旧）始终启用，不允许通过开关停用
+  if (isSystemSettleTmpl(t)) { _tmplEnCb.checked = true; return; }
   t.enabled = _tmplEnCb.checked;
   persistSettleTemplates();
   renderSettleTmplList();  // 左侧启用/禁用分组重排
@@ -1850,14 +1761,6 @@ if ($('btnSettleTmplSave')) $('btnSettleTmplSave').addEventListener('click', fun
 if ($('btnSettleTmplCancel')) $('btnSettleTmplCancel').addEventListener('click', closeSettleTemplateModal);
 // 分录表格事件（tbody 事件委托，绑定一次）
 bindNewTplBodyEvents();
-// 表头「设置」链接 → 模板级取数规则 popover
-document.addEventListener('click', function (e) {
-  var el = e.target;
-  if (!el || !el.classList || !el.classList.contains('tmpl-setting-link')) return;
-  if (el.getAttribute('data-op') !== 'setting') return;
-  e.preventDefault();
-  openTplRulePopover(el);
-});
 if ($('btnSettleTmplDelete')) $('btnSettleTmplDelete').addEventListener('click', async function () {
   var t = findSettleTemplate(settleTmplSelectedId);
   if (!t) return;

@@ -702,7 +702,11 @@ console.log('\n=== G. 利润分配金额按「分」取整 ===');
 /* ============ C. 静态契约：UI 必须消费 needAlign ============ */
 console.log('\n=== C. 静态契约（Asset.js 接住 needAlign）===');
 {
-  const src = fs.readFileSync(path.resolve(__dirname, '../js/pages/asset/Asset.js'), 'utf8');
+  /* 【2026-12-22】计提折旧流程抽到 js/common/asset-depr-flow.js，供资产页与结账页「计提折旧」
+     系统卡共用（单点实现）。这里把 Asset.js 与共享模块合并成一个源码集再检查 —— 靶点不变：
+     流程里的 needAlign / align:true / 确认文案在共享模块，资产页自己的顺序闸门提示位仍在 Asset.js。 */
+  const src = fs.readFileSync(path.resolve(__dirname, '../js/pages/asset/Asset.js'), 'utf8')
+    + '\n' + fs.readFileSync(path.resolve(__dirname, '../js/common/asset-depr-flow.js'), 'utf8');
   ck(/r\.needAlign/.test(src), 'C1 Asset.js 判断 r.needAlign（store 拒绝后必须给出出口）');
   ck(/depreciateMonth\(month,\s*\{\s*align:\s*true\s*\}\)/.test(src), 'C2 Asset.js 确认后带 align:true 重调');
   ck(/折旧基准对齐/.test(src), 'C3 确认框标题明确（用户知道自己在确认什么）');

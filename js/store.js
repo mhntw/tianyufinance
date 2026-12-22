@@ -818,28 +818,38 @@
     return book;
   }
 
-  /* ---------- 结账模板：清理已下线 / 空壳记录（v6 内的幂等清理，2026-11-03） ----------
+  /* ---------- 结账模板：清理已下线 / 空壳记录（v6 内的幂等清理，2026-11-03；2026-12-22 恢复 dep） ----------
    * 【为什么需要】settleTemplates 是「整表覆盖」写入（Settle.js 的 writeSettleTemplatesToState），
    *   但历史版本留下的记录不会被自动淘汰：
-   *     · dep / cost / fx —— 功能已下线（折旧入口只在「固定资产」页；结转成本、期末调汇整体移除）；
+   *     · cost / fx —— 功能已下线（结转成本、期末调汇整体移除）；
    *     · {id, enabled} 空壳 —— 旧版只在 localStorage 存定义、账套里只存启用态，迁移/丢失后
    *       只剩 id 的记录（实测绅蓝之星 7 条 custom_1792636xxx：无 name、无 template）。
    *   这些记录没有任何消费者（loadSettleTemplates 会跳过），但会一直躺在账套里，
    *   导出的 JSON 与排查模板问题时都会造成干扰。
-   * 【判定从严，宁留勿删】只删三类：① 已下线 id（dep/cost/fx）；② 缺 id；
+   * 【2026-12-22 dep 恢复为系统模板；profit / dep 系统模板始终启用、不可停用】
+   *   「计提折旧」回到结账页（系统卡 + 结账模板设置），账套里的 dep 记录重新有消费者。
+   *   系统模板（profit / dep）是财务人员找得到「结转损益 / 计提折旧」的兜底入口，
+   *   不允许停用：无论账套记录 enabled 是什么，加载时一律归一为 enabled=true
+   *   （旧版残留的 dep 记录同时补 sysV=2）。
+   * 【判定从严，宁留勿删】只删三类：① 已下线 id（cost/fx）；② 缺 id；
    *   ③ 既无 name、又无 template 的分录，且没有 custom / fromVchTpl 来源标记的纯空壳。
-   *   profit（唯一在用的系统模板）以及任何「有名称 / 有分录 / 有来源标记」的记录一律保留 ——
+   *   profit / dep（系统模板）以及任何「有名称 / 有分录 / 有来源标记」的记录一律保留 ——
    *   录凭证页同步来的 fromVchTpl 模板可能暂时没有分录金额，也必须留着。
    * 【只改内存】与 migrateAssetCategoryToName 同一语义：随下一次正常写盘落库，加载路径不强行写盘。
    * 【幂等】清理后上述记录不再存在，二次进入无变化。 */
   function cleanupSettleTemplates(book) {
     if (!book || !Array.isArray(book.settleTemplates)) return book;
-    var DEAD_IDS = { dep: 1, cost: 1, fx: 1 };
-    var SYSTEM_IDS = { profit: 1 };
+    var DEAD_IDS = { cost: 1, fx: 1 };
+    var SYSTEM_IDS = { profit: 1, dep: 1 };
     book.settleTemplates = book.settleTemplates.filter(function (s) {
       if (!s || !s.id) return false;
       if (DEAD_IDS[s.id]) return false;
-      if (SYSTEM_IDS[s.id]) return true;
+      if (SYSTEM_IDS[s.id]) {
+        // 系统模板始终启用（不可停用）；旧版残留的 dep 记录同时补 sysV 标记
+        s.enabled = true;
+        if (s.id === 'dep' && s.sysV !== 2) s.sysV = 2;
+        return true;
+      }
       if (s.template && s.template.length) return true;
       if (s.custom === true || s.fromVchTpl === true) return true;
       return !!String(s.name == null ? '' : s.name).trim();
@@ -2398,12 +2408,10 @@
               dc: Number(e.dr) > 0 ? 'D' : (Number(e.cr) > 0 ? 'C' : 'D'),
               dr: Number(e.dr) || 0,
               cr: Number(e.cr) || 0,
-              amount: Number(e.dr) || Number(e.cr) || 0,
-              ruleType: 'none'        // 固定金额（录凭证模板不涉及取数规则）
+              amount: Number(e.dr) || Number(e.cr) || 0
             };
           }),
           hasEntries: tpl.entries.length > 0,
-          ruleType: 'none',
           fromVchTpl: true,
           vchTplId: tpl.id,
           bookId: this.bookId   // 跟随当前账套：金额模板绝不能跨账套串台
@@ -4011,12 +4019,12 @@
     settleTplDefaultEnabled: function (id) {
       // vat / surTax / incTax 三个模板已下线（2026-09-18）；
       // cost（结转销售成本）2026-11-03 整体下线（见 trialBalance 上方的下线说明）；
-      // dep（计提折旧）2026-11-03 从「结账凭证模板设置」移除（结账清单的折旧提示已改为无条件检查）。
-      // 余下一个系统模板：profit。
-      return id === 'profit';
+      // 系统模板：profit（结转损益）+ dep（计提折旧，2026-12-22 恢复到期末处理页并默认启用）。
+      return id === 'profit' || id === 'dep';
     },
-    // 模板当前是否启用（读 state.settleTemplates，未保存时用默认）
+    // 系统模板当前是否启用：profit / dep 始终启用、不可停用（2026-12-22）
     settleTplEnabled: function (id) {
+      if (id === 'profit' || id === 'dep') return true;
       var tpls = this.state.settleTemplates;
       if (!tpls || !Array.isArray(tpls)) return this.settleTplDefaultEnabled(id);
       for (var i = 0; i < tpls.length; i++) {
@@ -4158,25 +4166,25 @@
       }
 
       // 3. 计提折旧（提示项：本期是否有待折旧资产）
-      // 【注意 2026-11-03】期末处理页的折旧卡已移除，计提入口只在「固定资产 → 计提折旧」；
-      // 本项仍保留 —— 它守的是"结账前漏提折旧"这一真实差错，且是本页唯一还会提到折旧的地方。
-      // 【2026-11-03 起改为无条件检查】原先前缀是 settleTplEnabled('dep')，而 dep 模板已从
-      // 「结账凭证模板设置」移除（它已无任何可配置项）：若继续挂在模板开关上，账套里 enabled=false
-      // （如实测绅蓝之星）的账套会永久看不到漏提提醒，且用户已无处把开关打回来。
-      /* 【2026-11-02】判据改为与「实际计提」同源的单点 assetDeprDue —— 它已含全部跳过条件
-       * （本月已计提→0 的幂等保护、次月起提、本月新购不提、已提满、已清理、无购置日）。
-       * 旧写法自己拼 status + deprMonth + assetMonthlyDepr>40，与 assetDeprDue 口径分叉：
-       * 实测「本月新购」的卡被清单算作待计提（19 项），点计提却只提 18 项，两句提示互相打架
-       * （与结转损益此前「一句说已结转、一句说未结转」是同一类缺陷）。 */
-      var faDue = self.state.fixedAssets.filter(function (fa) { return self.assetDeprDue(fa, month) > 0; });
-      var depCnt = kindCount(self.VOUCHER_KINDS.DEPR);
-      if (!faDue.length) {
-        add('dep', '计提折旧', 'ok', depCnt ? ('折旧已计提 ' + depCnt + ' 张') : '本期无待折旧资产');
-      } else {
-        // 已计提但仍有余量（中途新增卡片、补提历史月份）：两句都说，避免从"误报"变成"漏报"
-        add('dep', '计提折旧', 'warn', depCnt
-          ? ('折旧已计提 ' + depCnt + ' 张，另有 ' + faDue.length + ' 项资产待计提折旧')
-          : ('本期有 ' + faDue.length + ' 项资产待计提折旧'));
+      // 【2026-12-22】「计提折旧」恢复为结账页系统默认模板（dep）：系统模板始终启用、
+      // 不可停用（见 settleTplEnabled），故本项始终参与检查；保留 settleTplEnabled('dep')
+      // 判断保持口径单点（若将来允许停用则自动跟随）。
+      // 【2026-11-02】判据与「实际计提」同源的单点 assetDeprDue —— 它已含全部跳过条件
+      // （本月已计提→0 的幂等保护、次月起提、本月新购不提、已提满、已清理、无购置日）。
+      // 旧写法自己拼 status + deprMonth + assetMonthlyDepr>40，与 assetDeprDue 口径分叉：
+      // 实测「本月新购」的卡被清单算作待计提（19 项），点计提却只提 18 项，两句提示互相打架
+      // （与结转损益此前「一句说已结转、一句说未结转」是同一类缺陷）。 */
+      if (self.settleTplEnabled('dep')) {
+        var faDue = self.state.fixedAssets.filter(function (fa) { return self.assetDeprDue(fa, month) > 0; });
+        var depCnt = kindCount(self.VOUCHER_KINDS.DEPR);
+        if (!faDue.length) {
+          add('dep', '计提折旧', 'ok', depCnt ? ('折旧已计提 ' + depCnt + ' 张') : '本期无待折旧资产');
+        } else {
+          // 已计提但仍有余量（中途新增卡片、补提历史月份）：两句都说，避免从"误报"变成"漏报"
+          add('dep', '计提折旧', 'warn', depCnt
+            ? ('折旧已计提 ' + depCnt + ' 张，另有 ' + faDue.length + ' 项资产待计提折旧')
+            : ('本期有 ' + faDue.length + ' 项资产待计提折旧'));
+        }
       }
 
       // 4.（原期末调汇提示项已随外币功能下线移除，序号不再回填以免历史规则错位）
@@ -4249,6 +4257,8 @@
       (this.state.settleTemplates || []).forEach(function (t) {
         if (!t || !t.id) return;
         if (!(t.custom || t.fromVchTpl)) return;
+        // 自建折旧模板（2026-12-22）：生成已被阻止并提示删除，不再在清单里催促补生成
+        if (typeof self.isDeprVoucherTemplate === 'function' && self.isDeprVoucherTemplate(t)) return;
         if (!self.settleTplEnabled(t.id)) return;            // 未启用则不检查
         var cnt = self.periodVouchersOfKind(month, 'settleTpl:' + t.id).length;
         var label = t.name || '自定义模板';
@@ -6082,6 +6092,39 @@
     _hasAccDeprCredit: function (v) {
       var m = this._accDeprMatcher();
       return ((v && v.entries) || []).some(m.test);
+    },
+    /* 自建结账模板是否为「计提折旧模板」（2026-12-22）：非系统模板、含贷方累计折旧科目分行。
+     * 【为什么要判】折旧必须由系统按卡片计算（S.depreciateMonth）：卡片锚点 / 累计折旧 / 稳固的
+     * 防重复守卫 / 报告口径都以它为中心。财务自建一个「借 费用 贷 累计折旧」的固定金额模板
+     * （实测绅蓝之星 custom_1797297049434）会造成：卡片锚点脱节、凭证不挂卡片、金额不随卡片变、
+     * 借方科目逐月漂移（5401006 / 5602007 / 5602）、与系统守卫互相拦截。
+     * 生成凭证时（Settle.js genVoucherFromTpl）与保存模板时均据此阻止并提示删除。
+     * 判据与 _accDeprMatcher 同源（角色科目 / 卡片累计折旧科目 / 名称含「累计折旧」/ 科目码前缀），
+     * 但按「贷方方向」判断：模板行 dc:'C' 时 cr 可能为 0（如零金额模板），不能只看 num(cr)>0。 */
+    _isAccDeprTplRow: function (row) {
+      if (!row) return false;
+      var dc = String(row.dc || '').toUpperCase();
+      var isCredit = dc === 'C' || (num(row.cr) > 0 && num(row.dr) <= 0);
+      if (!isCredit) return false;
+      var code = String(row.code || '').trim().split(/\s+/)[0];
+      if (!code) return false;
+      var m = this._accDeprMatcher();
+      if (m.codes[code]) return true;
+      var keys = Object.keys(m.codes);
+      for (var i = 0; i < keys.length; i++) {
+        if (keys[i] && code.indexOf(keys[i]) === 0) return true;
+      }
+      var s = this.subject(code);
+      if (s && String(s.name || '').indexOf('累计折旧') >= 0) return true;
+      if (String(row.name || '').indexOf('累计折旧') >= 0) return true;
+      return false;
+    },
+    isDeprVoucherTemplate: function (t) {
+      if (!t || !t.id || t.id === 'dep') return false;
+      var rows = t.template || [];
+      if (!rows.length) return false;
+      var self = this;
+      return rows.some(function (r) { return self._isAccDeprTplRow(r); });
     },
     // 某期间已存在的折旧凭证（凭证对象）；计提守卫与「重新计提」共用同一取数口径
     _deprVoucherOf: function (month) {

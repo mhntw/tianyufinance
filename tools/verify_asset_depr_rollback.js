@@ -270,7 +270,10 @@ if (rGen.ok) {
   const genBtnStart = assetSrc.indexOf('btnAssetGenVoucher');
   const genBtnEnd = assetSrc.indexOf('// 上一页/下一页', genBtnStart);
   const genBtn = assetSrc.slice(genBtnStart, genBtnEnd > genBtnStart ? genBtnEnd : genBtnStart + 4000);
-  ck(/aChk:checked/.test(genBtn.slice(0, 800)) && /与勾选无关/.test(genBtn),
+  /* 【2026-12-22】流程主体抽到共享模块 asset-depr-flow.js（资产页与结账页系统卡共用），
+     勾选数仍在资产页传入，范围确认文案在共享模块里 —— 两者合并检查。 */
+  const deprFlowSrc = fs.readFileSync(path.resolve(__dirname, '../js/common/asset-depr-flow.js'), 'utf8');
+  ck(/aChk:checked/.test(genBtn.slice(0, 800)) && /与勾选无关/.test(deprFlowSrc),
     'D19 计提折旧在「有勾选」时会告知范围与勾选无关（防误以为只提勾选的资产）');
 }
 
