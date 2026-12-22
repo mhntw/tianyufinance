@@ -592,8 +592,13 @@ img, svg { display: block; max-width: 100%; }
   align-items: flex-end;   /* 标签不撑满：底部贴内容区，顶部留出灰底边界 */
   gap: 0;   /* 金蝶式：标签间无缝隙、融合为一条（非独立胶囊）；文字间距由标签自身左右 padding 提供 */
   flex: 1;
-  /* 标签过多时由子项 flex 收缩 + 文字省略号自动变窄（浏览器标签栏式），不出现横向滚动条。 */
-  overflow: visible;   /* 让激活标签底部两侧的外圆角「脚」能露出、盖住相邻区域（横向溢出由 .content-toolbar 兜底裁切） */
+  /* 【2026-12-22 修正】原来靠子项 flex 收缩把标签压窄，20+ 标签时每个只剩左右 padding、
+     文字宽度归零，且溢出被 .content-toolbar 裁掉无法到达 —— 实测 23 个标签时全部变成
+     「录. / 凭... / 总」这种不可读形态。改为标签保持自然宽度 + 横向滚动，
+     打开/切换标签时由 renderOpenTabs 把当前标签滚入视野（见 app.js）。 */
+  overflow-x: auto;
+  overflow-y: hidden;      /* overflow-x:auto 会把 visible 计算成 auto，显式 hidden 保持一致 */
+  scrollbar-width: none;   /* 不给 36px 条挂常驻细条；滚轮/触控板仍可横向滚，见 .arap-body 同款取舍 */
   min-width: 0;
   /* Chrome 式层次：浅灰底让白底激活标签「浮起」、非激活标签自然融入；不画底边线，激活标签与内容区连成一体 */
   background: var(--ty-surface-2);
@@ -800,14 +805,15 @@ img, svg { display: block; max-width: 100%; }
   cursor: pointer;
   white-space: nowrap;
   transition: color .15s, background .15s;
-  /* 不写死宽度：按内容宽度显示；标签多、空间不足时自动收缩、文字省略号，不出现横向滚动。
-     max-width 是单标签宽度上限，防止个别超长名称把标签撑得过宽。 */
-  flex: 0 1 auto;
+  /* 按内容宽度显示、不参与收缩：标签多时由 .tab-bar 横向滚动承接，
+     不再把每个标签压到只剩 padding（旧 flex:0 1 auto 的实测缺陷见 .tab-bar 注释）。
+     max-width 是单标签宽度上限，超长名称仍在自己的省略号里收口。 */
+  flex: 0 0 auto;
   min-width: 0;
   max-width: 200px;
   position: relative;
 }
-/* 标签文字：与关闭按钮共存，溢出时省略（关闭按钮 flex-shrink:0 不被挤） */
+/* 标签文字：与关闭按钮共存；单标签超 max-width 时省略，不再被整条 flex 挤成 0 宽 */
 .tab-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2576,6 +2582,10 @@ label.req::before {
   max-height: 60vh;
   overflow: auto;
 }
+/* 账套维护两个结果弹窗（查看备份 / 回收站）：正文沿用 .modal-body 的
+   超高滚动，只补内边距；不新增类名，避免样式契约基线漂移。 */
+#backupListModal .modal-body,
+#trashPanelModal .modal-body { padding: var(--sp-4); }
 
 /* 部门档案卡片（#deptGrid，「系统设置」页；2026-10-27 从工资页弹窗迁入）：
    .grid 是 table-layout:auto，短内容列会被摊成差不多宽。这里给「编码 / 操作」定宽，
@@ -3290,9 +3300,11 @@ label.req::before {
 }
 #vRows .v-subj-bal:empty { display: none; }
 
-/* 数据与安全-数据恢复（原基础功能区 backup-list，tool-card 系已随 #page-tools 删除） */
-.backup-list { margin-top: var(--sp-3); }
-.backup-item { display: flex; justify-content: flex-start; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--ty-border); border-radius: 4px; margin-bottom: var(--sp-2); font-size: var(--fs-md); }
+/* 备份行：文案靠左、恢复按钮靠右，与分区标题右侧的「打开备份文件夹」同一条竖线；
+   旧 flex-start 让按钮紧跟文案，780px 宽的弹窗右侧空出一大片（实测 740px 行空 464px）。 */
+.backup-item { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--ty-border); border-radius: 4px; margin-bottom: var(--sp-2); font-size: var(--fs-md); }
+.backup-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backup-item > .btn { flex: 0 0 auto; }
 .btn-xs { height: 24px; min-width: 0; padding: 0 var(--sp-2); font-size: var(--fs-md); }
 
 /* 凭证模板「目标科目」行删除钮（此前无 CSS 定义 = 浏览器裸按钮，风格缺失）；复用危险小钮语义 */
@@ -5293,18 +5305,6 @@ td.empty-hint, div.empty-hint, span.empty-hint, p.empty-hint, li.empty-hint {
 .set-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) 0 0; }
 .set-row > label { font-size: var(--fs-md); color: var(--ty-text-2); flex: none; }
 .set-row .set-value { font-size: var(--fs-md); color: var(--ty-text); display: flex; align-items: center; gap: var(--sp-2); }
-.set-chk { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) 0 0; font-size: var(--fs-md); color: var(--ty-text-2); cursor: pointer; }
-.set-chk input { accent-color: var(--ty-btn); margin: 0; }
-/* 设置页子区块标题（如「安全设置」卡片下的「闲置锁屏」/「操作密码」），用令牌色，不与卡片主标题抢视觉。
-   不画上边框：卡片主标题（.card-head）本身已有 border-bottom，子标题若再画 border-top 会在标题下叠出双线。 */
-.set-sec { margin: var(--sp-4) 0 var(--sp-2); padding-top: var(--sp-3); font-size: var(--fs-md); font-weight: 600; color: var(--ty-text-2); }
-.set-input { height: 28px; padding: 0 var(--sp-2); border: 1px solid var(--ty-border-2); border-radius: 3px; font-size: var(--fs-md); color: var(--ty-text); background: var(--ty-white); outline: none; width: 240px; }
-.set-input:focus { border-color: var(--ty-blue); }
-/* 安全设置卡片：锁屏「启用」与「超时」同行；复选框配色与 .set-chk 一致 */
-.lock-timeout { display: inline-flex; align-items: center; gap: var(--sp-2); }
-/* 锁屏超时数字框按内容自适应宽度（原 .set-input 固定 240px 过宽）；id 局部覆盖，不动通用 .set-input */
-#lockTimeout { width: auto; }
-#lockEnabled { accent-color: var(--ty-btn); }
 /* 账套管理卡工具条：蓝色文字链接，项间 16px 间距 */
 .book-toolbar { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: center; padding: var(--sp-3) 0 0; }
 /* 操作日志（跨账套）卡片：刷新按钮 + 计数，与 card-head 下方留 12px */
@@ -5429,8 +5429,6 @@ tr.log-row-reopen td { color: var(--ty-red); font-weight: 500; }
 .act-tag-restore { background: var(--st-info-bg); color: var(--st-info-fg); }     /* 还原-蓝 */
 .act-tag-purge { background: var(--st-panel-bg); color: var(--ty-text-2); }       /* 清除-灰 */
 .act-tag-reopen { background: var(--st-danger-bg); color: var(--st-danger-fg); }  /* 反结账-红 */
-/* 资金体检报告样式 */
-.health-summary { border-radius: 4px; margin: var(--sp-3) 0; display: flex; gap: var(--sp-5); align-items: center; flex-wrap: wrap; padding: var(--sp-3); }
 .card-head .modal-x {
   float: right; border: none; background: none; font-size: var(--fs-xl); line-height: var(--lh-1);
   color: var(--ty-text-3); cursor: pointer; padding: 0; margin-left: auto;
@@ -5438,18 +5436,7 @@ tr.log-row-reopen td { color: var(--ty-red); font-weight: 500; }
 .card-head .modal-x:hover { color: var(--ty-blue); }
 .table-box { margin: 0; }
 .card-note { margin: var(--sp-3) 0 0; font-size: var(--fs-md); color: var(--ty-text-3); line-height: var(--lh-base); }
-.health-summary.health-summary-high { background: var(--ty-red-bg); border: 1px solid var(--ty-red-bg); }
-.health-summary.health-summary-medium { background: var(--st-tip-bg); border: 1px solid var(--st-warn-bg); }
-.health-summary.health-summary-ok { background: var(--ty-green-bg); border: 1px solid var(--ty-green); }
-.health-summary .hs-period { color: var(--ty-text-3); }
-.health-summary .hs-total b { color: var(--ty-text); font-size: var(--fs-xl); }
-.health-summary .hs-high b { color: var(--ty-red); font-size: var(--fs-xl); }
-.health-summary .hs-medium b { color: var(--ty-text-2); font-size: var(--fs-xl); }
 .tag-warn { background: var(--ty-text-2); color: var(--ty-white); }
-.issue-text { color: var(--ty-text-3); font-size: var(--fs-md); line-height: var(--lh-base); }
-/* 风险检测穿透链接 */
-.link-jump { display: inline-block; padding: var(--sp-1) var(--sp-2); border-radius: 3px; background: var(--st-info-bg); color: var(--ty-blue); font-size: var(--fs-md); cursor: pointer; text-decoration: none; white-space: nowrap; }
-.link-jump:hover { background: var(--st-info-bd); }
 /* 操作日志 / 系统事件表：列宽走全站标准（原按列序写死的 min-width 已删除）。
    分页区已并入统一 .pager（见文件上方），.log-pager / .log-page / .log-pagesize 已删。 */
 .btn-sm { height: 26px; min-width: 60px; padding: 0 var(--sp-3); font-size: var(--fs-md); line-height: var(--lh-base); border-radius: 4px; cursor: pointer; }
@@ -5653,13 +5640,21 @@ tr.log-row-reopen td { color: var(--ty-red); font-weight: 500; }
 .selftest-banner .st-item b { font-weight: 600; }
 .selftest-banner .st-toggle { cursor: pointer; text-decoration: underline; margin-left: var(--sp-2); font-size: var(--fs-md); }
 
-/* 备份列表分区标题（磁盘备份 / 本地备份） */
+/* 备份弹窗顶部一行：左侧「N 份备份」、右侧「打开备份文件夹」 */
 .backup-sec-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  /* 左右各留与 .backup-item 相同的内边距，让标题文字与「打开备份文件夹」
+     分别对齐备份行文案与「恢复」按钮的左右边缘。 */
+  padding: 0 var(--sp-3);
   margin: var(--sp-2) 0 var(--sp-1);
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--ty-text-2);
 }
+.backup-sec-title .btn-link { font-weight: 400; }
 .backup-sec-title:first-child { margin-top: 0; }
 .backup-toolbar {
   display: flex;
@@ -5703,14 +5698,7 @@ tr.log-row-reopen td { color: var(--ty-red); font-weight: 500; }
    全库（index.html / js/ / tools/）对 .subj-tree-pop 0 命中，是已下线功能的遗留样式。
    科目选择现在统一走 SubjectPicker 的 .subj-range-pop（见上）。 */
 
-/* 备份健康度提示条 */
-.backup-health {
-  margin: var(--sp-1) 0 var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--ty-border);
-  border-radius: 4px;
-  background: var(--ty-blue-2);
-}
+/* 备份健康度告警（仅长久未导出本机外副本时出现，不包外层卡片） */
 .health-warn {
   margin-top: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);

@@ -3,13 +3,13 @@
  *
  * 【背景（实测，不是假设）】金蝶源账套金额是 4 位定点，导入后会出现 <1 分的残差：
  *   绅蓝之星 2026-10「记-21」里 5602015 一行 1,022.8508 元（4 位小数），使借贷差 8 个单位
- *   （0.0008 元），进而在「运行期自检 / 结账清单 / 资产负债表 / 健康检查」四处各报一条。
+ *   （0.0008 元），进而在「运行期自检 / 结账清单 / 资产负债表」三处各报一条。
  *   金蝶与凭证录入页都按「分」判平，所以这 8 个单位不是账错，而是精度残差。
  *
  * 【本脚本锁住的不变量】
  *   1) 差 < 1 分（<100 个单位）：voucherBalance().centBalanced = true；
- *      自检不出 vbal/bsBal 项、结账清单 vbal/bsBal 均为 ok、健康检查不出 bs_unbalanced；
- *   2) 差 ≥ 1 分：仍然严格拦截 —— 自检 error、结账 fail、健康检查风险项、_addVoucher 拒绝保存；
+ *      自检不出 vbal/bsBal 项、结账清单 vbal/bsBal 均为 ok、资产负债表差额按分判平；
+ *   2) 差 ≥ 1 分：仍然严格拦截 —— 自检 error、结账 fail、_addVoucher 拒绝保存；
  *   3) 亚分残差凭证允许被保存/编辑（否则这类导入凭证连改摘要都会被"借贷不平衡"挡住）；
  *   4) 元域（v5 未迁移账套）不得因阈值单位不同而误判 —— 0.01 元必须仍被当作 1 分。
  *
@@ -70,7 +70,7 @@ function build(diffUnits, legacy) {
   return S.state.vouchers[0];
 }
 
-console.log('=== A. 亚分残差（8 个单位 = 0.0008 元）：四处都不得报 ===');
+console.log('=== A. 亚分残差（8 个单位 = 0.0008 元）：三处都不得报 ===');
 {
   const v = build(8, false);
   const vb = S.voucherBalance(v.entries);
@@ -86,10 +86,6 @@ console.log('=== A. 亚分残差（8 个单位 = 0.0008 元）：四处都不得
   ck(!!vbal && vbal.status === 'ok', 'A3 结账清单 vbal = ok', vbal && vbal.tip);
   ck(!!bsBal && bsBal.status === 'ok', 'A4 结账清单 bsBal = ok', bsBal && bsBal.tip);
 
-  const h = S.financialHealthCheck({});
-  const types = (h.checks || []).map((c) => c.type);
-  ck(types.indexOf('bs_unbalanced') < 0, 'A5 健康检查：不出 bs_unbalanced', types.join(',') || '(无)');
-
   // addVoucher 入参是「元」（内部统一 amt() 换算），故这里用 100.0008 造 8 个单位的残差
   const r = S.addVoucher({
     word: '记', no: 90, date: MON + '-20', summary: '亚分残差凭证（模拟导入）',
@@ -98,10 +94,10 @@ console.log('=== A. 亚分残差（8 个单位 = 0.0008 元）：四处都不得
       { code: '3001', name: '实收资本', dr: 0, cr: 100, summary: 'x' }
     ]
   });
-  ck(!!r && r.ok !== false, 'A6 4 位残差凭证允许保存（否则编辑导入凭证连改摘要都会被拒）', r && r.msg);
+  ck(!!r && r.ok !== false, 'A5 4 位残差凭证允许保存（否则编辑导入凭证连改摘要都会被拒）', r && r.msg);
 }
 
-console.log('\n=== B. 真不平（100 个单位 = 1 分）：四处必须拦 ===');
+console.log('\n=== B. 真不平（100 个单位 = 1 分）：三处必须拦 ===');
 {
   const v = build(100, false);
   const vb = S.voucherBalance(v.entries);
@@ -115,9 +111,6 @@ console.log('\n=== B. 真不平（100 个单位 = 1 分）：四处必须拦 ===
   const vbal = cl.filter((c) => c.key === 'vbal')[0];
   ck(!!vbal && vbal.status === 'fail', 'B3 结账清单 vbal = fail（拦截结账）', vbal && vbal.tip);
 
-  const h = S.financialHealthCheck({});
-  ck((h.checks || []).map((c) => c.type).indexOf('bs_unbalanced') >= 0, 'B4 健康检查：出 bs_unbalanced');
-
   const r = S.addVoucher({
     word: '记', no: 91, date: MON + '-21', summary: '差 1 分',
     entries: [
@@ -125,7 +118,7 @@ console.log('\n=== B. 真不平（100 个单位 = 1 分）：四处必须拦 ===
       { code: '3001', name: '实收资本', dr: 0, cr: U.amt(100), summary: 'x' }
     ]
   });
-  ck(!!r && r.ok === false, 'B5 addVoucher：1 分不平必须拒绝保存', r && r.msg);
+  ck(!!r && r.ok === false, 'B4 addVoucher：1 分不平必须拒绝保存', r && r.msg);
 }
 
 console.log('\n=== C. 元域（v5 未迁移账套）不得误判 ===');

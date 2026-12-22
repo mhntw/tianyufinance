@@ -190,7 +190,7 @@ if (extraRegistered.length > 0) {
 /* 全站弹窗此前是：有的一带 ×、有的只靠底部关闭；主按钮靠 CSS `:first-child` 隐式上色；
    宽度 9 种取值。这类纯视觉漂移任何单测都抓不到，只能靠结构断言。这里固化三条硬约束：
      ① 每个弹窗标题栏必须有 × —— 否则"怎么关"全站不统一；
-     ② × 必须点得动 —— 有 id（各自绑定）或 data-modal-close（全局委托）；
+     ② × 必须统一走全局委托 —— 必须标 data-modal-close，不允许再按 id 各绑一份；
      ③ 一个按钮区最多一个 .btn-primary —— 多个主操作等于没主操作。 */
 console.log('\n=== 4. 弹窗结构（标题 × / 单一主操作） ===');
 const htmlLines = html.split('\n');
@@ -210,8 +210,8 @@ for (let i = 0; i < htmlLines.length; i++) {
   modalCount++;
   if (!/class="modal-x"/.test(b)) modalIssues.push(mid + '：标题栏缺关闭按钮 ×');
   [...b.matchAll(/<button class="modal-x"([^>]*)>/g)].forEach((x, k) => {
-    if (!/id="/.test(x[1]) && !/data-modal-close/.test(x[1])) {
-      modalIssues.push(mid + '：第 ' + (k + 1) + ' 个 × 既无 id 也无 data-modal-close（点了没反应）');
+    if (!/data-modal-close/.test(x[1])) {
+      modalIssues.push(mid + '：第 ' + (k + 1) + ' 个 × 未标 data-modal-close（应走 TYModal 全局委托）');
     }
   });
   const act = /<div class="modal-actions[^"]*"[\s\S]*?<\/div>/.exec(b);
@@ -229,7 +229,7 @@ console.log(`  弹窗 ${modalCount} 个，结构问题 ${modalIssues.length} 个
    问题分散且互不影响，很容易"改了一处忘了另一处"。现在统一到 app.js 的 TYModal：
      openModal/closeModal(el|id) + 全局 Esc（按打开顺序取最上层）+ Tab 陷阱
      + data-backdrop 遮罩委托 + data-modal-close 关闭委托 + el.__onClose 业务收尾。
-   静态弹窗由 §4 守护；动态创建的（确认框 / 导出结果 / 导入账套 / 锁屏密码 / 命令面板）
+   静态弹窗由 §4 守护；动态创建的（确认框 / 导出结果 / 导入账套 / 命令面板）
    在 index.html 里看不到，故这里按文件断言：
      ① 必须有标题栏 ×（modal-x）——全站"怎么关"一致
      ② 必须走统一入口（TYModal / openModal），不得只 classList.add('show') 了事

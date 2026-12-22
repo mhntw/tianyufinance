@@ -1,7 +1,7 @@
 /* 【两个刻意保留的架构选择 —— 曾评估过重构，结论是不做，勿轻改】
  *
  * 1) 本文件不拆分（2026-09-30 实测 5490 行；行数请以实测为准，勿沿用旧数字）。
- *    拆分收益有限：真正该拆的大函数（financialHealthCheck ~231 行、settleChecklist ~209 行）都是只读分析逻辑，
+ *    拆分收益有限：真正该拆的大函数（settleChecklist ~209 行）是只读分析逻辑，
  *    拆出去也不改行为；而成本明确：要改 require 路径、处理循环依赖、确保所有引用方同步更新
  *    （tools/ 下 41 个脚本 require 本文件）。
  *    单文件反而有「全局可搜索、依赖一目了然」的实际好处。
@@ -128,10 +128,9 @@
  *   生成与管理方法已全部移除；state.payrolls / state.salaryVchTpls 两个字段保留不读不写
  *   （schema 白名单与 v5→v6 金额迁移仍需要它们），工资业务走普通凭证录入。
  *
- * 工具 / 自检 / 健康
+ * 工具 / 自检 / 备份
  *   runSelfTest                  ← 期初/凭证/报表恒等式自检（首页横幅）
- *   financialHealthCheck         ← 深度健康体检
- *   backupNow                    ← 立即手动备份（Rust Storage）
+ *   backupNow                    ← 高风险操作前的强制本地备份（Rust Storage）
  *   log 系统：addLog, getLogs
  *   setParam                     ← 全局参数写入（bookHideZero / thousand 等；getParam 已下线）
  *
@@ -953,15 +952,9 @@
     migrateAmountsToV6: migrateAmountsToV6,
     state: null,
     bookId: '',
-    // 说明：
-    // screenLockPassword —— 锁屏密码（设置页「安全设置」与高危操作确认共用；旧数据兼容键）。
-    // opPassword —— 高危操作密码（导入数据 / 本地备份恢复等会覆盖账本的操作），
-    // 在设置页单独设置；留空清除；opOverridden=true 表示用户已单独设置。
+    // 说明：opPassword —— 高危操作密码（仅用于「清空账套回收站」等不可逆操作），
+    // 当前界面无自定义入口，未设置时由 app.js 回退默认 admin；opOverridden=true 表示历史自定义。
     settings: {
-      screenLockEnabled: false,
-      screenLockTimeout: '5',
-      screenLockPassword: '',
-      screenLockOverridden: false,
       opPassword: '',
       opOverridden: false,
       guideDone: false
@@ -973,14 +966,17 @@
       // 清空总账记忆化缓存（账套/凭证可能变化）
       this._invalidate();
       this._bookList = []; // 账套列表内存快取（由 refreshBookIndex 从磁盘填充，不作真理源）
-      // 全局设置（屏保密码、新手引导）从独立 localStorage 读取
+      // 全局设置（新手引导等）从独立 localStorage 读取；只取白名单键，历史遗留键一律忽略
       try {
         var s = localStorage.getItem('kis_settings');
-        if (s) this.settings = Object.assign({
-          screenLockEnabled: false, screenLockTimeout: '5',
-          screenLockPassword: '', screenLockOverridden: false,
-          opPassword: '', opOverridden: false, guideDone: false
-        }, JSON.parse(s));
+        if (s) {
+          var raw = JSON.parse(s) || {};
+          this.settings = {
+            opPassword: raw.opPassword || '',
+            opOverridden: !!raw.opOverridden,
+            guideDone: !!raw.guideDone
+          };
+        }
       } catch (e) {}
       // 旧单账套数据迁移：若用户文档下还没有任何账套，但有旧 localStorage 单账套，则落盘为首账套。
       // 仅做一次，避免每次启动重复迁移。
@@ -4366,243 +4362,6 @@
         dr += b.dr; cr += b.cr;
       });
       return { dr: dr, cr: cr };
-    },
-    /* ===================== 资金风险体检 =====================
-     * 一键扫描当前账套，输出风险点清单。每项含类型/严重度/明细/穿透凭证入口。
-     * 检测项：
-     *   1. 科目方向异常（资产/费用类出现贷方余额 / 负债/权益/收入类出现借方余额）
-     *   2. 关键科目大额异常（实收资本/长期待摊/其他应收款余额超阈值）
-     *   3. 大额凭证（单笔借贷总额超阈值）
-     *   4. 期末损益未结转（损益类科目有期末余额）
-     *   5. 资产负债表恒等式不平衡
-     *   6. 跨年余额跳变（基于 meta.yearBoundaries，多年合并账套才有）
-     */
-    financialHealthCheck: function (options) {
-      options = options || {};
-      var self = this;
-      // 以下阈值入参语义是「元」（Settings.js 传 100000 等），内部金额已是定点整数 → 经 amt() 换算
-      var largeVoucherThreshold = amt(options.largeVoucher || 50000);   // 大额凭证阈值
-      var keySubjectThreshold = amt(options.keySubject || 100000);      // 关键科目大额阈值
-      var directionThreshold = amt(options.direction || 100);           // 方向异常金额阈值
-      var checks = [];
-
-      // 取最新期间 = company.currentPeriod 或所有凭证最大期间
-      var month = this.state.company && this.state.company.currentPeriod;
-      if (!month) {
-        var maxM = '';
-        (this.state.vouchers || []).forEach(function (v) {
-          if ((v.date || '') > maxM) maxM = v.date;
-        });
-        month = maxM.slice(0, 7);
-      }
-      if (!month) return { period: '', checks: [], summary: { total: 0, high: 0, medium: 0, low: 0 } };
-
-      // === 检测 1：科目方向异常 ===
-      var gl = this.generalLedger(month);
-      var dirAnomalies = [];
-      gl.forEach(function (row) {
-        if (!row.balance || row.balance < directionThreshold) return;
-        // 父级科目是子科目的汇总，父子同时报警等于同一件事说两遍——
-        // 如「利润分配 283.6 万」就是「应付利润 101.2 万」+「未分配利润 182.4 万」。
-        // 只看末级科目，信息不丢、清单不重复（本账套 9 项 → 6 项）。
-        if ((self.childCodesOf(row.code) || []).length) return;
-        var isDrNormal = (row.normal === 'dr');
-        var isCrNormal = (row.normal === 'cr');
-        // 资产/费用类（dr 正常方向）出现贷方余额，或负债/权益/收入类（cr 正常方向）出现借方余额
-        if ((isDrNormal && row.dir === '贷') || (isCrNormal && row.dir === '借')) {
-          // 权益类出现借方余额 = 累计亏损/已分配超额，是经营结果不是记账错误，
-          // 与"科目用错"混为一谈会吓到人，也可能让人忽视真正要查的（如应付利润挂账）。
-          var equityLoss = (row.cls === 'equity' && row.dir === '借');
-          dirAnomalies.push({
-            code: row.code, name: row.name, cls: row.cls,
-            normal: row.normal, dir: row.dir, balance: row.balance,
-            issue: equityLoss
-              ? '权益类为借方余额 ¥' + yuanFmt(row.balance) + '，通常表示累计亏损或已分配超额，属经营结果；如与实际经营情况不符再核查'
-              : (isDrNormal ? '资产/费用类科目出现贷方余额' : '负债/权益/收入类科目出现借方余额')
-                + '（正常方向：' + (isDrNormal ? '借' : '贷') + '，实际：' + row.dir
-                + '），可能源于预收/预付/结算在途，也可能科目用错，请穿透明细确认'
-          });
-        }
-      });
-      if (dirAnomalies.length) {
-        // 按金额分档：本账套里既有未分配利润 182 万这种必须看的，也有 POS 机 1475 元这种
-        // 结算时差造成的零头，一律挂 high 会让真正的重灾项被淹没。
-        var maxDirAbs = dirAnomalies.reduce(function (m, x) { return Math.max(m, Math.abs(x.balance)); }, 0);
-        checks.push({
-          type: 'direction_anomaly',
-          severity: maxDirAbs >= 100000 ? 'high' : 'medium',
-          title: '科目余额方向异常',
-          desc: '余额方向与科目正常方向相反。可能是正常业务（预收、预付、多还备用金、结算在途），也可能是科目用错或结转不到位——请穿透明细逐笔确认，方向相反本身不构成结论',
-          items: dirAnomalies
-        });
-      }
-
-      // === 检测 2：关键科目大额异常 ===
-      // 文案原则：只陈述「金额 + 需核实什么」，不做定性指控。
-      // 这类科目大额本身是业务常态（酒店装修费进长期待摊、股东投入进实收资本），
-      // 写成"虚假出资/资金挪用"属于危言耸听，反而淹没真正的问题。
-      var keySubjects = [
-        { codes: ['3001', '3002', '3001001', '3001002', '3001003', '3001004', '3001005'], name: '实收资本及资本公积', risk: '建议核实出资流水与验资凭证是否齐全' },
-        { codes: ['1801', '1801001', '1801002', '1801003', '1801004'], name: '长期待摊费用', risk: '建议核实合同、付款凭证与摊销进度是否匹配' },
-        { codes: ['1221', '1221001', '1221002', '1221015', '1221020', '1221022'], name: '其他应收款', risk: '建议核实往来对象、用途与账龄，长期挂账留意税务处理' }
-      ];
-      var keyAnomalies = [];
-      keySubjects.forEach(function (ks) {
-        var total = 0;
-        gl.forEach(function (row) {
-          if (ks.codes.indexOf(row.code) >= 0) total += row.balance;
-        });
-        // 用绝对值：权益/往来类常以贷方余额（负数）呈现，只看正数会漏报——
-        // 绅蓝之星实收资本 762 万就因是负数而从未被提示过。
-        if (Math.abs(total) >= keySubjectThreshold) {
-          keyAnomalies.push({
-            codes: ks.codes.join('/'), name: ks.name, balance: total,
-            issue: '余额 ¥' + yuanFmt(total) + '（超 ¥' + yuan(keySubjectThreshold) + ' 关注线）；' + ks.risk
-          });
-        }
-      });
-      if (keyAnomalies.length) {
-        checks.push({
-          type: 'key_subject_large', severity: 'medium', title: '大额科目待核实',
-          desc: '以下三类科目金额较大，属需人工核实的重点（大额本身不等于有问题），请核对凭证支撑',
-          items: keyAnomalies
-        });
-      }
-
-      // === 检测 3：金额最大的若干笔凭证（阈值随账套规模自适应）===
-      // 固定 5 万阈值在本账套会命中 355 笔（房租/装修/采购普遍超 5 万，而中位数仅 3534 元），
-      // 清单长到无法人工复核，等于没提示。改为取本账套金额最大的 TOPN 笔：
-      // 大酒店看到的是它真正的超大额，小账套看到的是它的相对大额，两头都可用。
-      // 需要固定口径时可传 options.largeVoucher。
-      var TOPN = 30;
-      var vAmts = [];
-      (this.state.vouchers || []).forEach(function (v) {
-        var amt = 0;
-        (v.entries || []).forEach(function (e) { amt += Math.abs(num(e.dr) || num(e.cr) || 0); });
-        vAmts.push(amt / 2);
-      });
-      vAmts.sort(function (a, b) { return b - a; });
-      var effThreshold = options.largeVoucher
-        ? largeVoucherThreshold
-        : (vAmts.length ? vAmts[Math.min(TOPN, vAmts.length) - 1] : largeVoucherThreshold);
-      var largeVouchers = [];
-      var vmk = this.voucherMaker;   // forEach 回调内 this 不再指向 store（严格模式），先取出方法引用
-      (this.state.vouchers || []).forEach(function (v) {
-        var amt = 0;
-        (v.entries || []).forEach(function (e) {
-          amt += Math.abs(num(e.dr) || num(e.cr) || 0);
-        });
-        amt = amt / 2;  // 借贷相等，取一半作为凭证金额
-        if (amt >= effThreshold) {
-          largeVouchers.push({
-            id: v.id, date: v.date, word: v.word, no: v.no,
-            summary: v.summary, amount: amt, maker: vmk(v),
-            entries: (v.entries || []).slice(0, 6)
-          });
-        }
-      });
-      largeVouchers.sort(function (a, b) { return b.amount - a.amount; });
-      if (largeVouchers.length > TOPN) largeVouchers = largeVouchers.slice(0, TOPN);
-      if (largeVouchers.length) {
-        /* 【2026-09-28 由 medium 降为 info】本条**必然命中**（只要有凭证就会列出 TOPN 笔），
-           而 desc 自己也写着「大额不等于异常，仅提示重点关注」—— 把它算作"风险点"的后果是：
-           任何账套一点风险检测都显示"风险点：1 中危：1"，久了用户对真实告警脱敏（狼来了效应）。
-           与 runSelfTest 把「三表勾稽」设为 info、不进顶部横幅是同一条原则：
-           参考信息照常列出、但不计入风险点。 */
-        checks.push({
-          type: 'large_voucher', severity: 'info',
-          title: '金额最大的 ' + largeVouchers.length + ' 笔凭证（≥ ¥' + Math.round(effThreshold).toLocaleString() + '）',
-          desc: '按本账套金额分布取最大的若干笔供复核——大额不等于异常，仅提示重点关注',
-          items: largeVouchers
-        });
-      }
-
-      // === 检测 4：期末损益未结转（只看「已结账期间」）===
-      // 关键：当期（currentPeriod）尚未结账，损益科目本来就有余额，检查它必然全量误报——
-      // 绅蓝之星 2026-08 未结账时这里会一次报出 16 条，而同期已结账的 2026-07 实为 0 条。
-      // 只有「已结账期间」损益仍有余额，才说明结账真的没做完整。
-      var closedList = (this.state.closedPeriods || []).slice().sort();
-      var plMonth = closedList.length ? closedList[closedList.length - 1] : '';
-      var glClosed = plMonth ? this.generalLedger(plMonth) : [];
-      var unclosedPL = [];
-      glClosed.forEach(function (row) {
-        if ((row.cls === 'revenue' || row.cls === 'expense') && row.balance >= directionThreshold) {
-          unclosedPL.push({
-            code: row.code, name: row.name, cls: row.cls,
-            balance: row.balance, dir: row.dir,
-            issue: '已结账期间 ' + plMonth + ' 期末仍有余额 ¥' + yuanFmt(row.balance) +
-              '，损益应结转至本年利润，残留余额会影响利润表准确性'
-          });
-        }
-      });
-      if (unclosedPL.length) {
-        checks.push({
-          type: 'unclosed_pl', severity: 'medium', title: '期末损益未结转',
-          desc: '损益类科目期末应有 0 余额（已结转至本年利润），残留余额说明结账未完整执行',
-          items: unclosedPL
-        });
-      }
-
-      // === 检测 5：资产负债表恒等式 ===
-      try {
-        var bs = this.balanceSheet(month);
-        var diff = bs.totalAsset - bs.totalAll;
-        /* 与 runSelfTest 的同类判据同口径（同一事实、同一判据 —— 不允许两处取值不同）。
-           【2026-11-03】判平口径 = 分（见 AMT_CENT）：差额 <1 分是源账套 4 位小数精度残差，
-           不算不平衡，不产生风险项（否则健康检查页会与自检/报表页三个结论互相打架）。
-           差额先经 _toAmtUnits 归一（v6=最小单位 / 旧账套=元），否则元域账套会误判。 */
-        if (Math.abs(this._toAmtUnits(diff)) >= AMT_CENT) {
-          checks.push({
-            type: 'bs_unbalanced', severity: 'high', title: '资产负债表恒等式不平衡',
-            desc: '资产总计 ≠ 负债及所有者权益总计',
-            items: [{
-              totalAsset: bs.totalAsset, totalAll: bs.totalAll, diff: diff,
-              issue: '差额 ¥' + yuanFmt(Math.abs(diff)) + '（' + (diff > 0 ? '资产多于负债权益' : '负债权益多于资产') + '），常见原因：损益未结转、期初录入不平、科目属性错标'
-            }]
-          });
-        }
-      } catch (e) {}
-
-      // === 检测 6：跨年余额跳变（多年合并账套） ===
-      var meta = this.state.meta || {};
-      if (meta.yearBoundaries && meta.yearBoundaries.length) {
-        var yearJumps = [];
-        meta.yearBoundaries.forEach(function (b) {
-          var diffs = b.allDiffs || b.samples || [];
-          diffs.forEach(function (d) {
-            if (Math.abs(d.diff) >= keySubjectThreshold) {
-              yearJumps.push({
-                fromYear: b.fromYear, toYear: b.toYear,
-                code: d.code,
-                prevEnd: d.prevEnd, curOpen: d.curOpen, diff: d.diff,
-                issue: b.fromYear + '→' + b.toYear + ' 跳变 ¥' + yuanFmt(Math.abs(d.diff)) +
-                  '（上年期末 ¥' + yuanFmt(d.prevEnd) + ' → 本年期初 ¥' + yuanFmt(d.curOpen) + '），' +
-                  (d.prevEnd * d.curOpen < 0 ? '符号反转，' : '') + '可能是手动调期初或年结未达账'
-              });
-            }
-          });
-        });
-        if (yearJumps.length) {
-          checks.push({
-            type: 'year_jump', severity: 'high', title: '跨年余额跳变',
-            desc: '多年合并账套的跨年期初与上年期末不一致（超 ¥' + yuan(keySubjectThreshold) + ' 阈值），可能是手动调期初',
-            items: yearJumps
-          });
-        }
-      }
-
-      /* 汇总统计：**只把 high / medium 计为"风险点"**，info 只作参考。
-         （原实现 total = checks.length 会把"必然命中的参考信息"也算成风险点 —— 见检测 3 的说明。
-          与 runSelfTest 的 info 级不进横幅同一原则：不让用户对真实告警脱敏。） */
-      var summary = { total: 0, high: 0, medium: 0, info: 0 };
-      checks.forEach(function (c) {
-        if (c.severity === 'high') summary.high++;
-        else if (c.severity === 'medium') summary.medium++;
-        else summary.info++;
-      });
-      summary.total = summary.high + summary.medium;
-
-      return { period: month, checks: checks, summary: summary };
     },
 
     // 账簿「隐藏零行」判据 —— 全站唯一实现（总账屏幕/导出、科目余额表屏幕/导出 共 4 处共用）。

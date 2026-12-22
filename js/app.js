@@ -716,16 +716,14 @@
    *   它走的是另一条线：二次确认 + 必填删除原因（写入凭证 deleteReason 与操作日志 reason 字段）。
    *   规则可概括为：**可逆免密码、不可逆要密码**。
    *   注：本注释此前写作「删除凭证…执行前要求输入操作密码」，与实现不符（从未接入），已于 2026-09-21 更正。
-   * 生效密码：用户在「系统设置 → 操作保护」自定义后以自定义为准；
-   * 未自定义时默认 admin（单人场景防误操作的第一道闸）。
+   * 生效密码：默认 admin（单人场景防误操作的第一道闸），兼容历史设置中的 opPassword；
    * 存在全局 settings（localStorage kis_settings），与账套数据无关。
    */
   var DEFAULT_OP_PASSWORD = 'admin';
-  // 生效密码优先级：① 用户锁屏密码（screenLockPassword，启用锁屏时设置）② 旧操作密码（opPassword，兼容历史数据）③ 默认 admin
+  // 生效密码优先级：① 历史操作密码（opPassword）② 默认 admin
   // admin 是隐藏的高级密码，仅作应急兜底（UI 不暴露），防止财务忘记自设密码后彻底打不开
   function effectiveOpPassword() {
     var st = globalThis.S && globalThis.S.settings;
-    if (st && st.screenLockOverridden && st.screenLockPassword) return st.screenLockPassword;
     if (st && st.opOverridden && st.opPassword) return st.opPassword;
     return DEFAULT_OP_PASSWORD;
   }
@@ -758,7 +756,7 @@
   }
 
   function askOpPassword(opName, hint) {
-    var msg = '「' + opName + '」为高危操作，请输入锁屏密码确认。';
+    var msg = '「' + opName + '」为高危操作，请输入操作密码确认。';
     if (hint) msg += '\n\n' + hint;
     return askPrompt(msg, '', { title: '操作密码' }).then(function (input) {
       if (input === null || input === undefined) return false;
@@ -2077,12 +2075,12 @@
     renderOpenTabs(page);
   }
 
-  // 渲染标签栏：固定「主页」+ 已打开的业务页签（标签栏不横向滚动，无需滚动位置参数）
+  // 渲染标签栏：固定「主页」+ 已打开的业务页签；标签多时横向滚动，当前标签自动滚入视野
   function renderOpenTabs(activePage) {
     var bar = $('tabBar');
     if (!bar) return;
-    /* 「主页」标签：可点击返回首页、没有关闭键、固定内容宽（样式见 CSS 的 .tab-item-home；
-       标签栏不再横向滚动，故无吸附）。标签文案用「主页」（用户口径）；内部 page 键仍是 home。 */
+    /* 「主页」标签：可点击返回首页、没有关闭键、固定内容宽（样式见 CSS 的 .tab-item-home）。
+       标签文案用「主页」（用户口径）；内部 page 键仍是 home。 */
     var homeTab = document.createElement('div');
     homeTab.className = 'tab-item tab-item-home' + (activePage === 'home' ? ' active' : '');
     homeTab.setAttribute('data-page', 'home');
@@ -2105,7 +2103,20 @@
       tab.innerHTML += '<span class="tab-close" role="button" tabindex="0" data-close="' + esc(t.page) + '">×</span>';
       bar.appendChild(tab);
     });
-    /* 标签栏不再横向滚动（overflow:hidden + flex 自动缩短），新标签天然在容器内可见，无需 scrollLeft 调整 */
+    /* 标签多时横向滚动：把当前标签滚入可视区。只改 scrollLeft，不用 scrollIntoView ——
+       后者会连带滚动外层页面（.page.active / 整页），把用户正在看的内容顶走。 */
+    var activeTab = bar.querySelector('.tab-item.active');
+    if (activeTab) {
+      var barRect = bar.getBoundingClientRect();
+      var tabRect = activeTab.getBoundingClientRect();
+      var left = tabRect.left - barRect.left + bar.scrollLeft;
+      var right = left + tabRect.width;
+      var pad = 8;
+      if (left < bar.scrollLeft + pad) bar.scrollLeft = Math.max(0, left - pad);
+      else if (right > bar.scrollLeft + bar.clientWidth - pad) {
+        bar.scrollLeft = right - bar.clientWidth + pad;
+      }
+    }
   }
 
   /* 【2026-11-01 删除】标签栏「更多 ▾」= 全部功能的整套实现

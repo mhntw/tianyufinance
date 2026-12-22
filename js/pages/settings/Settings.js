@@ -4,8 +4,7 @@
 // 模块不 import store.js（避免 IIFE 双执行），统一从全局取已加载单例。
 
 // H 由 _shared.js 转发自 js/common/helpers.js（引导块的唯一实现）
-import { H, $, money, esc, showToast, fmtDate, currentPeriod, S, U, num,
-  ACCOUNT_CLASSES, exportTable } from './_shared.js';
+import { H, $, esc, showToast, S, U, num, exportTable } from './_shared.js';
 // 自动转义标签模板（js/common/html.js）：本页含用户可编辑文本的行已迁移，插值默认转义。
 import { html, raw } from '../../common/html.js?v=dev';
 import { renderPager } from '../../common/pager.js?v=dev';
@@ -419,198 +418,10 @@ const refreshAll = H.refreshAll;
   }
 
 
-  /* 跨年校验报告渲染（渲染到传入的 table，不依赖 modal）。
-     【唯一实现】它被两处复用：独立的「跨年一致性校验报告」卡片（合并导入后自动弹）
-     与「风险检测」卡片里的跨年分区 —— 不复制第二份，否则两处迟早走样。
-     opts.keySubject：穿透链接的阈值（与风险检测同一口径，默认 ¥10 万）。
-     差异 ≥ 该阈值的科目编码变成可点的 .link-jump → 穿透到科目账。 */
-  function _renderYearBoundaryToCard(yearBoundaries, tbEl, opts) {
-    tbEl = tbEl || $('yearBoundaryTableInPage');
-    if (!tbEl) return;
-    var jumpThreshold = (opts && opts.keySubject) || 100000;
-    if (!yearBoundaries || !yearBoundaries.length) {
-      tbEl.innerHTML = '<thead><tr><th>校验结果</th></tr></thead><tbody><tr><td class="empty-hint" style="color:var(--ty-green)">✓ 无跨年差异，所有年度期初与上年期末完全一致</td></tr></tbody>';
-      return;
-    }
-    // 列宽走全站标准（原表头内联 width:16%/22%/18%… 已删除，改由内容自动 + 按比例补空白）
-    var out = html`<thead><tr><th>年份</th><th>科目编码</th><th class="ta-r">上年期末</th><th class="ta-r">本年期初</th><th class="ta-r">差异</th><th class="ta-r">差异率</th></tr></thead><tbody>`;
-    yearBoundaries.forEach(function (b) {
-      var diffs = b.allDiffs || b.samples || [];
-      if (!diffs.length) {
-        // 文案修正：b.checked 是「有差异科目数」（一致时=0），不能用它冒充核对总数；
-        // 用 b.total（参与核对科目数，新导入器已写入），旧存档无 total 时只报「一致」不带数量。
-        out = html`${out}<tr class="ok-row"><td>${b.fromYear}→${b.toYear}</td><td colspan="5" style="color:var(--ty-green)">校验通过：${b.total ? (b.total + ' 个科目期初与上年期末一致') : '期初与上年期末核对一致'}（0 差异）✓</td></tr>`;
-        return;
-      }
-      diffs.forEach(function (d, i) {
-        var diffRate = d.prevEnd !== 0 ? (Math.abs(d.diff / d.prevEnd) * 100).toFixed(1) + '%' : '—';
-        // 差异超阈值 → 科目编码可点，直接穿透到该科目账（与风险检测的 year_jump 同一阈值口径）
-        var codeCell = (Math.abs(num(d.diff)) >= U.amt(jumpThreshold))
-          ? html`<a class="link-jump" data-jump="ledger" data-code="${d.code}" title="差异超 ¥${jumpThreshold}，点此查该科目账">${d.code}</a>`
-          : html`${d.code}`;
-        // 整行一次成型：年份/科目数/金额全是数字，code/name 由插值转义，不再逐段拼串
-        out = html`${out}<tr${i === 0 ? html` class="grp-row"` : ''}>${i === 0
-            ? html`<td rowspan="${diffs.length}" class="grp-label">${b.fromYear}→${b.toYear}<br><span class="muted">(${b.checked} 科目差异)</span></td>`
-            : ''}<td class="mono">${codeCell}${d.name ? ' ' + d.name : ''}</td><td class="mono ta-r">${U.yuanFmt(num(d.prevEnd))}</td><td class="mono ta-r">${U.yuanFmt(num(d.curOpen))}</td><td class="mono ta-r ${Math.abs(d.diff) > U.AMT_SCALE ? 'ty-red' : ''}">${(d.diff > 0 ? '+' : '') + U.yuanFmt(num(d.diff))}</td><td class="mono ta-r">${diffRate}</td></tr>`;
-      });
-    });
-    out = html`${out}</tbody>`;
-    tbEl.innerHTML = out;
-  }
-  // 显示跨年校验卡片到页内
-  function _showYearBoundaryCard(yearBoundaries) {
-    var card = document.getElementById('yearBoundaryCard');
-    var tb = $('yearBoundaryTableInPage');
-    if (!card || !tb) { showToast('校验报告面板未就绪', 'error'); return; }
-    _renderYearBoundaryToCard(yearBoundaries, tb);
-    card.style.display = '';
-    setTimeout(function () { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
-  }
-  // 关闭跨年校验卡片
-  var btnYBClose = document.getElementById('btnYearBoundaryCloseCard');
-  if (btnYBClose) {
-    btnYBClose.addEventListener('click', function () {
-      var card = document.getElementById('yearBoundaryCard');
-      if (card) card.style.display = 'none';
-    });
-  }
-
   /* 【2026-10-22】原「多年合并导入」按钮、#multiAisFile 绑定、以及 .ais 解析函数
      （handleMultiYearImport / handleImportAis）已全部删除 —— 金蝶 .ais 改由
      独立的 ais-tool/ 转换器处理（现已迁出仓库，位于 ty 同级；它有自己的页面与测试），主软件只导入转换产出的 .json。
      跨年一致性校验的能力随转换器一起搬走（ais-tool/js/kis-import.js 的 parseMulti 内含该校验）。 */
-  /* 【2026-09-28 合并进「风险检测」，原「查看校验报告」按钮已删除】理由三条：
-     · 它只对**多年合并账套**有内容，其它账套点了只弹一句 toast —— 对绝大多数用户是死按钮；
-     · 而目标用户的价值已在**合并导入成功那一刻**自动交付（跨年一致性校验卡片）；
-     · 跨年数据本来就在风险检测里被检（store.js 的检测 6 = year_jump，读同一份 meta.yearBoundaries）。
-     现在跨年**完整表**作为「风险检测」卡片里的一个分区呈现（healthYearSec / healthYearTable），
-     差异超风险阈值（默认 ¥10 万）的科目可直接点击穿透到科目账。
-     导入后自动弹卡片的路径（_showYearBoundaryCard）保留不动 —— 那是它最有用的时刻。 */
-  // 绑定"风险检测"按钮：扫描当前账套，结果直接渲染到账套卡片和操作日志之间的卡片中（不依赖 modal）
-  var btnFinancialHealth = document.getElementById('btnFinancialHealth');
-  if (btnFinancialHealth) {
-    btnFinancialHealth.addEventListener('click', function () {
-      if (!S || typeof S.financialHealthCheck !== 'function') {
-        showToast('风险检测模块未加载', 'error'); return;
-      }
-      var card = document.getElementById('healthCheckCard');
-      var tb = $('healthCheckTableInPage');
-      var sm = $('healthCheckSummaryInPage');
-      if (!card || !tb || !sm) {
-        showToast('检测结果面板未就绪，刷新页面后重试', 'error'); return;
-      }
-      var t0 = Date.now();
-      var r;
-      /* 【2026-09-28】只传 keySubject，**不传 largeVoucher**：
-         store 侧给 largeVoucher 的默认行为是「按本账套金额分布自适应取 TOP30」（注释写明
-         "需要固定口径时才传 options.largeVoucher"），而此处原先一直传着固定 5 万 ——
-         等于让那段自适应逻辑在生产里从不执行：大账套会先命中 355 笔再截断，
-         清单既长又不代表该账套的"相对大额"。不传即走设计口径。 */
-      try { r = S.financialHealthCheck({ keySubject: 100000 }); }
-      catch (e) { showToast('风险检测失败：' + (e && e.message || e), 'error', 6000); return; }
-      _renderHealthCheckToCard(r, sm, tb);
-      /* 跨年校验分区（原「查看校验报告」的内容，2026-09-28 并入本卡片）。
-         数据来自 meta.yearBoundaries，仅多年合并账套有；复用同一套表格渲染（不复制第二份）。
-         ⚠ **无条件**设置显隐 —— 否则切换到普通账套后，上一本账套的跨年表会留在卡片里（错数）。 */
-      var ysec = document.getElementById('healthYearSec');
-      var ytb = $('healthYearTable');
-      if (ysec && ytb) {
-        var yb = (S.state && S.state.meta && S.state.meta.yearBoundaries) || null;
-        if (yb && yb.length) {
-          _renderYearBoundaryToCard(yb, ytb, { keySubject: 100000 });   // 阈值口径与本次检测一致
-          ysec.style.display = '';
-        } else {
-          ytb.innerHTML = '';
-          ysec.style.display = 'none';
-        }
-      }
-      card.style.display = '';
-      setTimeout(function () { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
-    });
-  }
-  // 关闭页内检测结果卡片
-  var btnCloseCard = document.getElementById('btnHealthCheckCloseCard');
-  if (btnCloseCard) {
-    btnCloseCard.addEventListener('click', function () {
-      var card = document.getElementById('healthCheckCard');
-      if (card) card.style.display = 'none';
-    });
-  }
-  // 渲染风险检测报告到页内卡片
-  function _renderHealthCheckToCard(r, smEl, tbEl) {
-    if (smEl) {
-      var cls = r.summary.high ? 'health-summary-high' : (r.summary.medium ? 'health-summary-medium' : 'health-summary-ok');
-      smEl.className = 'health-summary ' + cls;
-      smEl.innerHTML = html`<span class="hs-period">检测期间：${r.period}</span><span class="hs-total">风险点：<b>${r.summary.total}</b></span><span class="hs-high">高危：<b>${r.summary.high}</b></span><span class="hs-medium">中危：<b>${r.summary.medium}</b></span>${r.summary.info ? html`<span>参考：<b>${r.summary.info}</b></span>` : ''}`;
-      // 参考项只在存在时显示：否则"风险点 0"配着表格里一条参考信息会让人困惑
-    }
-    if (!tbEl) return;
-    if (!r.checks || !r.checks.length) {
-      tbEl.innerHTML = '<thead><tr><th>检测结果</th></tr></thead><tbody><tr><td class="empty-hint" style="color:var(--ty-green)">✓ 未发现风险点，账套数据健康</td></tr></tbody>';
-      return;
-    }
-    // 列宽走全站标准（原表头内联 width:18%/8%/30%/34%/10% 已删除）
-    var out = html`<thead><tr><th>检测项</th><th>等级</th><th>明细</th><th>说明</th><th>操作</th></tr></thead><tbody>`;
-    r.checks.forEach(function (c) {
-      // 等级标签：info 显示「参考」—— 它不是风险，只是提示关注（必然命中的条目不该叫"风险"，
-      // 否则用户会对真实告警脱敏；见 store.js 检测 3 的说明）
-      var sev = c.severity === 'high' ? html`<span class="tag tag-stop">高危</span>`
-        : (c.severity === 'medium' ? html`<span class="tag tag-warn">中危</span>`
-          : (c.severity === 'info' ? html`<span class="tag">参考</span>` : html`<span class="tag">低危</span>`));
-      var items = c.items || [];
-      items.forEach(function (it, i) {
-        var detail = html``;
-        var jump = html``;
-        if (c.type === 'direction_anomaly') {
-          detail = html`<b>${it.code} ${it.name}</b><br>余额 ¥${U.yuanFmt(num(it.balance))}（${it.dir}）`;
-          jump = html`<a class="link-jump" data-jump="ledger" data-code="${it.code}">查科目账</a>`;
-        } else if (c.type === 'key_subject_large') {
-          detail = html`<b>${it.name}</b><br>余额 ¥${U.yuanFmt(num(it.balance))}`;
-          var firstCode = (it.codes || '').split('/')[0];
-          jump = html`<a class="link-jump" data-jump="ledger" data-code="${firstCode}">查科目账</a>`;
-        } else if (c.type === 'large_voucher') {
-          detail = html`<b>${it.date} ${it.word || '记'}-${it.no}</b><br>¥${U.yuanFmt(num(it.amount))} ${it.summary || ''}`;
-          jump = html`<a class="link-jump" data-jump="voucher" data-vid="${it.id}">查凭证</a>`;
-        } else if (c.type === 'unclosed_pl') {
-          detail = html`<b>${it.code} ${it.name}</b><br>余额 ¥${U.yuanFmt(num(it.balance))}（${it.dir}）`;
-          jump = html`<a class="link-jump" data-jump="ledger" data-code="${it.code}">查科目账</a>`;
-        } else if (c.type === 'bs_unbalanced') {
-          detail = html`资产 ¥${U.yuanFmt(num(it.totalAsset))} / 负债权益 ¥${U.yuanFmt(num(it.totalAll))}<br>差额 ¥${U.yuanFmt(num(Math.abs(it.diff)))}`;
-          jump = html`<a class="link-jump" data-jump="report">看资产负债表</a>`;
-        } else if (c.type === 'year_jump') {
-          detail = html`<b>${it.fromYear}→${it.toYear} 科目 ${it.code}</b><br>上年期末 ¥${U.yuanFmt(num(it.prevEnd))} → 本年期初 ¥${U.yuanFmt(num(it.curOpen))}`;
-          jump = html`<a class="link-jump" data-jump="ledger" data-code="${it.code}">查科目账</a>`;
-        } else {
-          detail = html`${JSON.stringify(it).slice(0, 100)}`;
-        }
-        // 整行一次成型：detail / jump 本身已是 html`` 产物（RawHtml），不会被二次转义
-        out = html`${out}<tr${i === 0 ? html` class="grp-row"` : ''}>${i === 0
-            ? html`<td rowspan="${items.length}" class="grp-label">${c.title}<br><span class="muted">(${items.length} 项)</span></td><td rowspan="${items.length}">${sev}</td>`
-            : ''}<td>${detail}</td><td class="issue-text">${it.issue || ''}</td><td>${jump}</td></tr>`;
-      });
-    });
-    out = html`${out}</tbody>`;
-    tbEl.innerHTML = out;
-  }
-  // 穿透链接：全局事件委托，处理风险检测卡片与跨年校验卡片内的 .link-jump
-  document.addEventListener('click', function (e) {
-    var a = e.target.closest('.link-jump');
-    if (!a) return;
-    // 跨年校验表在两处出现（风险检测卡片里的分区、独立的跨年报告卡片），两处都要能点
-    if (!a.closest('#healthCheckCard') && !a.closest('#yearBoundaryCard')) return;
-    var jump = a.getAttribute('data-jump');
-    var code = a.getAttribute('data-code');
-    var vid = a.getAttribute('data-vid');
-    if (jump === 'ledger' && code) {
-      if (typeof globalThis.gotoLedgerWithCode === 'function') globalThis.gotoLedgerWithCode(code);
-      else if (typeof globalThis.goPage === 'function') globalThis.goPage('trial-balance');
-    } else if (jump === 'voucher' && vid) {
-      if (typeof globalThis.locateVoucherInQuery === 'function') globalThis.locateVoucherInQuery(vid);
-      else if (typeof globalThis.goPage === 'function') globalThis.goPage('voucher-query');
-    } else if (jump === 'report') {
-      if (typeof globalThis.goPage === 'function') globalThis.goPage('report');
-    }
-  });
   /* 【2026-09-28 三合一】原 #multiAisFile 的 change 绑定已删除（合并进统一的导入入口）。 */
 
 
@@ -737,116 +548,6 @@ function bindAboutCard() {
 }
 
 
-// 锁屏密码弹窗：启用锁屏瞬间强制设置（新密码 + 确认，覆盖式），取消则不允许启用
-function openOpPwModal(cb) {
-  if (typeof document === 'undefined') return;
-  var overlay = document.createElement('div');
-  overlay.className = 'modal modal-top';       // 层级用类，不再内联 zIndex
-  overlay.setAttribute('data-backdrop', 'close');
-  overlay.innerHTML =
-    '<div class="modal-box">' +
-      '<div class="modal-title">设置锁屏密码' +
-        '<button class="modal-x" data-modal-close="1" aria-label="关闭">×</button>' +
-      '</div>' +
-      '<div class="modal-body">' +
-        '<div class="form-row"><label>新密码</label><input id="opPwInput" class="inp" type="password" placeholder="4 位以上新密码"></div>' +
-        '<div class="form-row"><label>确认密码</label><input id="opPwConfirm" class="inp" type="password" placeholder="再次输入新密码"></div>' +
-        '<p class="set-hint">锁屏密码用于解锁屏幕与高危操作确认，请牢记，两次输入需一致。</p>' +
-      '</div>' +
-      '<div class="modal-actions">' +
-        '<button class="btn ty-dlg-cancel">取消</button>' +
-        '<button class="btn btn-primary" id="opPwOk">确定</button>' +
-      '</div>' +
-    '</div>';
-  document.body.appendChild(overlay);
-  var newEl = overlay.querySelector('#opPwInput');
-  var confirmEl = overlay.querySelector('#opPwConfirm');
-  var _result = false;
-  // 关闭收尾：移除 DOM + 回调；显示/焦点还原/Esc/遮罩/× 统一由 TYModal 处理
-  overlay.__onClose = function () {
-    if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-    if (typeof cb === 'function') cb(_result);
-  };
-  function close(result) {
-    _result = result;
-    if (globalThis.TYModal) globalThis.TYModal.close(overlay);
-    else { if (overlay.parentNode) overlay.parentNode.removeChild(overlay); if (typeof cb === 'function') cb(result); }
-  }
-  // × 走全局 data-modal-close 委托，这里只绑「取消」
-  overlay.querySelector('.ty-dlg-cancel').addEventListener('click', function () { close(false); });
-  overlay.querySelector('#opPwOk').addEventListener('click', function () {
-    var v = (newEl && newEl.value || '').trim();
-    if (v && v.length < 4) return showToast('新密码至少 4 位', 'error');
-    if (!v) return showToast('请设置锁屏密码', 'error');
-    // 两次输入核对：须与确认密码一致
-    var confirm = (confirmEl && confirmEl.value || '').trim();
-    if (v !== confirm) return showToast('两次输入的密码不一致', 'error');
-    var stg = S.settings || {};
-    stg.screenLockPassword = v; stg.screenLockOverridden = true;
-    if (typeof S.saveSettings === 'function') S.saveSettings();
-    else { try { localStorage.setItem('kis_settings', JSON.stringify(stg)); } catch (e) {} }
-    refreshParam();
-    updateLockPwStatus();
-    close(true);
-    showToast('锁屏密码已保存', 'success');
-  });
-  if (globalThis.TYModal) globalThis.TYModal.open(overlay);
-  else overlay.classList.add('show');
-  if (newEl) newEl.focus();
-}
-
-// 锁屏密码状态显示：已设置 / 未设置（用于「修改密码」按钮旁 + 启用锁屏时刷新）
-function updateLockPwStatus() {
-  var el = $('opPwStatus');
-  if (!el) return;
-  var st = S.settings || {};
-  el.textContent = (st.screenLockOverridden && st.screenLockPassword) ? '已设置' : '未设置';
-}
-
-/* 锁屏设置：启用开关 + 超时分钟 + 立即锁定按钮 + 锁屏密码；复用 H.checkOpPassword 解锁 */
-function bindLockSettings() {
-  var en = $('lockEnabled'), to = $('lockTimeout'), now = $('btnLockNow');
-  var lockNowRow = $('lockNowRow'), lockPwWrap = $('lockPwWrap');
-  if (!en) return;
-  var stg = S.settings || {};
-  en.checked = !!stg.screenLockEnabled;
-  to.value = parseInt(stg.screenLockTimeout, 10) > 0 ? stg.screenLockTimeout : '5';
-  // 超时始终可编辑：锁屏关闭时也要能预设时长（用户要求锁屏关时仍可设置超时）
-  function persist() {
-    if (typeof S.saveSettings === 'function') S.saveSettings();
-    else { try { localStorage.setItem('kis_settings', JSON.stringify(stg)); } catch (e) {} }
-  }
-  // 锁屏关闭时隐藏「立即锁定」与「锁屏密码」区；开启时显示
-  function syncLockUi() {
-    var on = en.checked;
-    if (lockNowRow) lockNowRow.style.display = on ? '' : 'none';
-    if (lockPwWrap) lockPwWrap.style.display = on ? '' : 'none';
-  }
-  en.addEventListener('change', function () {
-    if (en.checked) {
-      // 启用瞬间始终强制设置（覆盖式）：当前操作人设自己的密码，
-      // 避免 A 设过、B 启用后不知密码且无法改的接手漏洞；取消则不允许启用
-      openOpPwModal(function (ok) {
-        if (ok) { stg.screenLockEnabled = true; persist(); }
-        else { en.checked = false; }
-        syncLockUi(); updateLockPwStatus();
-      });
-    } else {
-      stg.screenLockEnabled = false; persist(); syncLockUi();
-    }
-  });
-  to.addEventListener('change', function () {
-    var v = parseInt(to.value, 10); if (!(v > 0)) v = 5; to.value = v;
-    stg.screenLockTimeout = String(v); persist();
-  });
-  if (now) now.addEventListener('click', function () {
-    if (globalThis.__LOCK__) globalThis.__LOCK__.manualLock();
-  });
-  syncLockUi();
-  updateLockPwStatus();
-}
-
-
 // —— 系统设置聚合页（系统参数 + 凭证模板 + 操作日志 三 Tab 合一）——
 function refreshParam() {
   var p = S.state.param;
@@ -872,8 +573,6 @@ function refreshParam() {
   }
   // 注：货币资金赤字检查现由【结账检查项】「货币资金赤字」承担（store.js 的 runSelfTest）。
   //     原凭证页「偏好设置」弹窗（含该开关）已于 2026-09-21 整体移除，此处不再有相关参数。
-  // 锁屏密码状态（弹窗式修改）：已设 / 未设
-  updateLockPwStatus();
   // 事件绑定（一次性）——参数改了自动存，不需要保存按钮
   if (!globalThis.__paramBound) {
     // 系统参数相关开关已迁移至各功能页面，此处不再有独立参数需绑定
@@ -881,7 +580,6 @@ function refreshParam() {
     // 启用期间：只读展示 + 受控「修改」弹窗。空账套直接改；已有凭证/期初/结账时保存前确认提示
     bindEditPeriodBtn();
     bindAboutCard();
-    bindLockSettings();
     // 【2026-10-04 删除】此处原有第二处 `globalThis.__paramBound = true;` —— 与 if 开头那处重复
     //   （此时必然已为 true），属死存储，删掉不留"同一标记写两遍"的疑点。
   }

@@ -84,5 +84,17 @@ T('C1 index.html / js 里无该板块的 DOM 钩子（home-tabs / home-section-c
   !/home-tabs|home-section-content|home-tab-help/.test(HTML_CODE) &&
   !/home-tabs|home-section-content|home-tab-help/.test(APP_CODE));
 
+console.log('\n=== D. 标签多时的横向滚动契约（2026-12-22） ===');
+const tabBarRule = (CSS_CODE.match(/\.tab-bar\s*\{[\s\S]*?\}/) || [''])[0];
+const tabItemRule = (CSS_CODE.match(/\.tab-item\s*\{[\s\S]*?\}/) || [''])[0];
+T('D1 .tab-bar 横向滚动、隐藏常驻滚动条（标签多时不再压扁文字）',
+  /overflow-x:\s*auto/.test(tabBarRule) && /overflow-y:\s*hidden/.test(tabBarRule) &&
+  /scrollbar-width:\s*none/.test(tabBarRule));
+T('D2 .tab-item 不再 flex 收缩（flex:0 0 auto，保留完整标签名）',
+  /flex:\s*0\s+0\s+auto/.test(tabItemRule) && !/flex:\s*0\s+1\s+auto/.test(tabItemRule));
+T('D3 renderOpenTabs 把当前标签滚入视野（只调 scrollLeft，不用 scrollIntoView 顶走页面）',
+  /bar\.scrollLeft\s*=/.test(RENDER) && /getBoundingClientRect/.test(RENDER) &&
+  !/scrollIntoView/.test(RENDER));
+
 console.log('\n结果：通过 ' + pass + ' / 失败 ' + fail);
 process.exit(fail ? 1 : 0);

@@ -1798,9 +1798,9 @@ function applyVchTpl(t) {
   var saveModal = $('vchTplSaveModal');
   if (saveModal) {
     function hideSaveTpl() { closeModal('vchTplSaveModal'); }
-    var bSaveOk = $('btnVchTplSaveOk'), bSaveCls = $('btnVchTplSaveClose'), bSaveCal = $('btnVchTplSaveCancel');
+    var bSaveOk = $('btnVchTplSaveOk'), bSaveCal = $('btnVchTplSaveCancel');
     if (bSaveOk) bSaveOk.addEventListener('click', commitVchTplSave);
-    if (bSaveCls) bSaveCls.addEventListener('click', hideSaveTpl);
+    // × 已在 index.html 标 data-modal-close，由 TYModal 全局委托关闭，不再单独绑定
     if (bSaveCal) bSaveCal.addEventListener('click', hideSaveTpl);
   }
   // 模板两项（形态）

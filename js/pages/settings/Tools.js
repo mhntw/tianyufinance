@@ -258,52 +258,37 @@ function fmtTs(ts) {
   function p(n) { return (n < 10 ? '0' : '') + n; }
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
-function fmtSize(bytes) {
-  var b = Number(bytes) || 0;
-  if (b < 1024) return b + ' B';
-  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
-  if (b < 1024 * 1024 * 1024) return (b / 1024 / 1024).toFixed(1) + ' MB';
-  return (b / 1024 / 1024 / 1024).toFixed(2) + ' GB';
-}
 // 距今多少天（向下取整），用于"多久没做本机外副本"
 function daysAgo(ts) {
   if (!ts) return null;
   return Math.floor((Date.now() - ts) / 86400000);
 }
 
-// —— 备份健康度 ——
+// —— 备份健康度：只留「多久没导出本机外副本」告警 ——
 // 自动备份只说明"数据在滚"，不说明"数据丢不了"：备份和账套在同一块硬盘上，
-// 硬盘一坏两者一起没。所以这里额外盯住「最后一次导出到本机之外」的时间。
+// 硬盘一坏两者一起没。份数已由弹窗顶部「N 份备份」显示，不再重复报占用大小 / 最近时间。
 function renderBackupHealth(st, hasCloud) {
-  if (!st) return '';
-  var out = html`<div class="backup-health">`;
-  var bits = [(st.count + (st.snapshot_count || 0)) + ' 份备份', '占用 ' + fmtSize(st.total_bytes)];
-  if (st.last_ts) bits.push('最近 ' + fmtTs(st.last_ts));
-  // bits 只由备份份数 / fmtSize / fmtTs 的数字与日期串组成，插值默认转义即可
-  out = html`${out}<div class="muted">${bits.join('　·　')}</div>`;
-
-  // 落盘备份挡不住硬盘损坏，超过 7 天没导出就提醒做本机外副本。
-  // 已配置云备份时不再催（云端副本已满足"本机外"），本地备份仅作近时救援。
-  if (!hasCloud) {
-    var d = daysAgo(st.last_export_ts);
-    /* 【2026-09-28 文案改准】原写「建议点「导出账套」存一份到 U 盘或网盘」——
-       但点它只是把副本文件写进本机导出目录（exports/），**不会**进 U 盘：
-       用户照着做会以为已经做了本机外副本，实际还差"拷贝"这一步（"说了做不到"）。
-       现按实际步骤写：先导出成文件，再把它拷到 U 盘 / 网盘。 */
-    if (st.last_export_ts === 0) {
-      out = html`${out}<div class="health-warn">尚未导出过账套副本。建议点「导出账套」生成一份副本文件，再把它拷到 U 盘或网盘——自动备份与账套在同一块硬盘上，硬盘损坏时两者会一起丢失。</div>`;
-    } else if (d !== null && d > 7) {
-      out = html`${out}<div class="health-warn">已 ${d} 天未导出账套副本（上次导出：${fmtTs(st.last_export_ts)}）。建议点「导出账套」生成一份副本，再把它拷到 U 盘或网盘。</div>`;   // d 是天数，fmtTs 输出日期串
-    }
+  if (!st || hasCloud) return '';
+  var d = daysAgo(st.last_export_ts);
+  /* 【2026-09-28 文案改准】原写「建议点「导出账套」存一份到 U 盘或网盘」——
+     但点它只是把副本文件写进本机导出目录（exports/），不会进 U 盘：
+     用户照着做会以为已经做了本机外副本，实际还差"拷贝"这一步（"说了做不到"）。
+     现按实际步骤写：先导出成文件，再把它拷到 U 盘 / 网盘。 */
+  if (st.last_export_ts === 0) {
+    return html`<div class="health-warn">尚未导出过账套副本。建议点「导出账套」生成一份副本文件，再把它拷到 U 盘或网盘——自动备份与账套在同一块硬盘上，硬盘损坏时两者会一起丢失。</div>`;
   }
-  out = html`${out}</div>`;
-  return out;
+  if (d !== null && d > 7) {
+    // d 是天数，fmtTs 输出日期串
+    return html`<div class="health-warn">已 ${d} 天未导出账套副本（上次导出：${fmtTs(st.last_export_ts)}）。建议点「导出账套」生成一份副本，再把它拷到 U 盘或网盘。</div>`;
+  }
+  return '';
 }
 
+/* 【2026-12-22】备份 / 回收站结果区改为静态弹窗：按钮只负责打开，
+   显隐 / Esc / 焦点还原 / × 全走统一 TYModal（js/app.js:577），这里不再维护 display 状态。 */
 function listBackups() {
   var box = $('backupList'); if (!box) return;
   var bid = S.currentBookId();
-  box.style.display = 'block';
   box.innerHTML = '<p class="muted">正在读取备份…</p>';
   // 备份均落 Rust 备份目录（<应用数据目录>/添钰财务/backups）
   Promise.all([
@@ -342,32 +327,26 @@ async function openBackupFolder() {
   }
 }
 
-// 备份列表渲染：默认只显示最近 1 份，避免整片刷屏；点「显示全部」再展开
+// 备份列表渲染：顶部固定一行「N 份备份 + 打开备份文件夹」，默认只显示最近 1 份
+// + 全部「覆盖前存档」（后者是撤销上次导入/恢复要用的那条，不能被折叠藏掉）；点「显示全部」再展开
 function renderBackupRows() {
   var box = $('backupList'); if (!box) return;
   var disk = box._bDisk || [], stats = box._bStats;
-  // 折叠时 = 最新一份 + **全部「覆盖前存档」**（后者是撤销上次导入/恢复要用的那条，不能被折叠藏掉）
   var show = pickVisibleBackups(disk, box._bAll);
-  // 面板工具栏 = 「刷新列表」+「打开备份文件夹」：曾经短暂存在的「从文件恢复…」（外部 .json 覆盖）
-  // 已按用户要求删除，详见本文件下方该处的说明 —— 覆盖当前账本只走本列表里每行的「恢复」。
-  var out = html`<div class="backup-toolbar"><a class="tool-link" id="btnRefreshBk">刷新列表</a><a class="tool-link" id="btnOpenBkFolder">打开备份文件夹</a><span class="muted">共 ${disk.length} 份备份</span></div>`;
+  var count = stats ? (stats.count + (stats.snapshot_count || 0)) : disk.length;
+  // 顶部一行：左侧只报份数，右侧「打开备份文件夹」始终可见（0 份时也能直达备份目录）
+  var out = html`<p class="backup-sec-title"><span>${count} 份备份</span><a class="btn-link" id="btnOpenBkFolder">打开备份文件夹</a></p>`;
   out = html`${out}${renderBackupHealth(stats, box._bCloud)}`;
-  if (disk.length) {
-    out = html`${out}<p class="backup-sec-title">备份（自动留存，用于文件意外找回）</p>`;
-    out = html`${out}<p class="set-hint">标「覆盖前存档」的那份是导入 / 恢复之前自动留的，用来撤销那次操作；其余是自动存档。</p>`;
-    show.forEach(function (b) {
-      // 「覆盖前存档」加粗突出：它是用来撤销危险操作的那一条，不该与普通自动存档长得一样
-      // 文案与文件名（data-file）均来自磁盘，可由外部文件影响：插值默认转义
-      out = html`${out}<div class="backup-item"><span>${b.kind === 'pre' ? html`<b>${b.label || ''}</b>` : (b.label || '')}</span><button class="btn btn-xs" data-file="${b.file}">恢复</button></div>`;
-    });
-    if (disk.length > show.length) {
-      // 「还有 N 份」按**实际被折叠的条数**算：覆盖前存档始终显示，不算进隐藏数（原写死 -1 会算错）
-      out = html`${out}<div style="margin:6px 16px"><a class="tool-link" id="btnBkToggle">${box._bAll ? '收起' : '还有 ' + (disk.length - show.length) + ' 份 · 显示全部'}</a></div>`;
-    }
-  } else {
-    // 【2026-09-28】原提示写「点击『立即备份』创建」—— 与按钮名「手动备份」不一致，且按钮已删除。
-    // 现在备份**只由系统自动留存**（改动落盘/关窗/高风险操作前），故如实这么写。
-    out = html`${out}<p class="muted">暂无备份（保存数据后会自动留存，用于文件意外找回）</p>`;
+  show.forEach(function (b) {
+    // 「覆盖前存档」加粗突出：它是用来撤销危险操作的那一条，不该与普通自动存档长得一样
+    // 文案与文件名（data-file）均来自磁盘，可由外部文件影响：插值默认转义
+    out = html`${out}<div class="backup-item"><span>${b.kind === 'pre' ? html`<b>${b.label || ''}</b>` : (b.label || '')}</span><button class="btn btn-xs" data-file="${b.file}">恢复</button></div>`;
+  });
+  if (disk.length > show.length) {
+    // 「还有 N 份」按**实际被折叠的条数**算：覆盖前存档始终显示，不算进隐藏数（原写死 -1 会算错）
+    // 文案用「只看最近」而不是「收起」：这里只折叠列表条目，不关闭弹窗
+    // （关闭走 TYModal 的 × / Esc，避免两个语义撞在同一个词上）。
+    out = html`${out}<div style="margin:6px 16px"><a class="tool-link" id="btnBkToggle">${box._bAll ? '只看最近' : '还有 ' + (disk.length - show.length) + ' 份 · 显示全部'}</a></div>`;
   }
   box.innerHTML = out;
 }
@@ -376,8 +355,8 @@ function renderBackupRows() {
  * 账套回收站：删除的账套保留 7 天，可还原 / 彻底删除
  * ============================================================ */
 function trashPanelOpen() {
-  var p = $('trashPanel');
-  return !!(p && p.style.display !== 'none');
+  var m = $('trashPanelModal');
+  return !!(m && m.classList && m.classList.contains('show'));
 }
 function renderTrash() {
   var box = $('trashPanel'); if (!box) return;
@@ -385,7 +364,6 @@ function renderTrash() {
     box.innerHTML = '<p class="muted">当前环境不支持回收站</p>';
     return;
   }
-  box.style.display = 'block';
   box.innerHTML = '<p class="muted">正在读取回收站…</p>';
   window.Storage.listTrash().then(function (items) {
     box._trashItems = items || [];
@@ -401,7 +379,8 @@ function renderTrashRows() {
   var box = $('trashPanel'); if (!box) return;
   var items = box._trashItems || [];
   var show = box._trashAll ? items : items.slice(0, 5);
-  var out = html`<div class="backup-toolbar"><a class="tool-link" id="btnRefreshTrash">刷新</a><span class="muted">共 ${items.length} 项（保留 7 天，过期自动清理）</span>${items.length ? html`<a class="tool-link" id="btnEmptyTrash" style="margin-left:12px">清空回收站</a>` : ''}</div>`;
+  // 与备份弹窗同口径：每次打开弹窗 / 还原 / 清空 / 删除账套后都会重新读盘，无需手动「刷新」
+  var out = html`<div class="backup-toolbar"><span class="muted">共 ${items.length} 项（保留 7 天，过期自动清理）</span>${items.length ? html`<a class="tool-link" id="btnEmptyTrash">清空回收站</a>` : ''}</div>`;
   if (!items.length) {
     out = html`${out}<p class="muted">回收站为空</p>`;
   } else {
@@ -413,7 +392,8 @@ function renderTrashRows() {
     });
     if (items.length > 5) {
       // 两个分支都是常量文案与 items.length 数字
-      out = html`${out}<div style="margin:6px 16px"><a class="tool-link" id="btnTrashToggle">${box._trashAll ? '收起' : '还有 ' + (items.length - 5) + ' 项 · 显示全部'}</a></div>`;
+      // 与备份列表同口径：这里只折叠条目，不关闭弹窗；「收起」一词留给弹窗关闭动作。
+      out = html`${out}<div style="margin:6px 16px"><a class="tool-link" id="btnTrashToggle">${box._trashAll ? '只看最近' : '还有 ' + (items.length - 5) + ' 项 · 显示全部'}</a></div>`;
     }
   }
   box.innerHTML = out;
@@ -423,8 +403,8 @@ function renderTrashRows() {
 var trashBtn = $('btnToggleTrash'), trashBox = $('trashPanel');
 if (trashBtn && trashBox) {
   trashBtn.addEventListener('click', function () {
-    if (trashBox.style.display !== 'none') { trashBox.style.display = 'none'; return; }
     renderTrash();
+    if (H.openModal) H.openModal('trashPanelModal');
   });
 }
 // 回收站相关操作（还原/彻底删除/清空）直接走 Storage，不经 store.removeBook，
@@ -442,7 +422,6 @@ if (trashBox) trashBox.addEventListener('click', async function (e) {
   var t = e.target;
   if (!t || t.tagName !== 'A' && t.tagName !== 'BUTTON') return;
   var restoreFile = t.getAttribute('data-trash-restore');
-  if (t.id === 'btnRefreshTrash') { renderTrash(); return; }
   if (t.id === 'btnTrashToggle') {
     var tb = $('trashPanel');
     if (tb) { tb._trashAll = !tb._trashAll; renderTrashRows(); }
@@ -498,7 +477,11 @@ if (trashBox) trashBox.addEventListener('click', async function (e) {
    各写一份 —— 对用户是纯重复（按钮名还与「查看备份」相近，反而更容易点错理解错）。
    ⚠ store.backupNow() 保留：它仍被上述高风险操作调用（见 store.js 的 6 处 backupNow()）。 */
 // 查看备份 / 恢复
-$('btnListBackup').addEventListener('click', listBackups);
+$('btnListBackup').addEventListener('click', function () {
+  // 每次打开都重新读取（切换账套后拿到的是最新数据）；关闭统一走 TYModal 的 ×/Esc/遮罩
+  listBackups();
+  if (H.openModal) H.openModal('backupListModal');
+});
 /* 从**应用内快照**恢复（「查看备份」列表里每行的「恢复」）。
    ⚠ 2026-09-28 之后这是**全应用唯一**能覆盖当前账本的入口（"从文件恢复…"已按用户要求删除），
      故保护必须完整、且顺序不可颠倒：
@@ -527,7 +510,7 @@ async function restoreFromBackup(file) {
     .catch(function (err) { showToast('恢复失败：' + (err && err.message || err), 'error'); });
 }
 $('backupList').addEventListener('click', async function (e) {
-  if (e.target.id === 'btnRefreshBk') { listBackups(); return; }
+  // 手动「刷新列表」已删除：打开弹窗时 listBackups() 已重新读盘
   if (e.target.id === 'btnOpenBkFolder') { openBackupFolder(); return; }
   if (e.target.id === 'btnBkToggle') {
     var bb = $('backupList');

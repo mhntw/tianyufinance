@@ -133,6 +133,62 @@ function check(cond, label, detail) {
     warnLines.join(' | ').slice(0, 100));
 })();
 
+/* ---------- 四、结果区弹窗化（2026-12-22：两个入口不再挤在账套列表中间） ---------- */
+(function panelModal() {
+  const tools = fs.readFileSync(path.join(ROOT, 'js/pages/settings/Tools.js'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+
+  ['backupListModal', 'trashPanelModal'].forEach(function (id, i) {
+    const m = new RegExp('<div class="modal" id="' + id + '" data-backdrop="close">[\\s\\S]{0,900}?<button class="modal-x" data-modal-close="1">×</button>');
+    check(m.test(html), 'E' + (i + 1) + ' #' + id + ' 应为统一静态弹窗（遮罩可关 + × 由 TYModal 全局委托）');
+  });
+  check(/<div class="modal" id="backupListModal"[\s\S]{0,500}id="backupList"/.test(html)
+    && /<div class="modal" id="trashPanelModal"[\s\S]{0,500}id="trashPanel"/.test(html),
+    'E3 备份列表 / 回收站结果区必须位于各自弹窗内，不再内联在账套管理卡片中');
+  check(/btnListBackup'\)\.addEventListener\('click',\s*function\s*\(\)\s*\{[\s\S]{0,200}listBackups\(\);[\s\S]{0,100}H\.openModal\('backupListModal'\)/.test(tools)
+    && /btnToggleTrash'[\s\S]{0,200}renderTrash\(\);[\s\S]{0,100}H\.openModal\('trashPanelModal'\)/.test(tools),
+    'E4 两个按钮只负责「重新读取 + 打开弹窗」，关闭统一走 TYModal');
+  check(!/function listBackups\(\)[\s\S]{0,300}style\.display\s*=\s*'block'/.test(tools)
+    && !/function renderTrash\(\)[\s\S]{0,300}style\.display\s*=\s*'block'/.test(tools)
+    && !/backupPanelOpen|hideBackupPanel|hideTrashPanel/.test(tools),
+    'E5 不得残留页内面板的 display 开合状态（含互斥显隐），避免与弹窗状态打架');
+  check(/function trashPanelOpen\(\)[\s\S]{0,160}classList\.contains\('show'\)/.test(tools),
+    'E6 删除账套后刷新回收站应判弹窗 .show，而不是判旧面板 display');
+  check(/btnBkToggle[\s\S]{0,160}\? '只看最近'/.test(tools)
+    && /btnTrashToggle[\s\S]{0,160}\? '只看最近'/.test(tools),
+    'E7 备份 / 回收站列表内折叠条目都用「只看最近」，不与弹窗关闭动作共用「收起」一词');
+})();
+
+/* ---------- 五、列表精简（2026-12-22：顶部收敛为单行，去掉冗余按钮与说明） ---------- */
+(function leanList() {
+  const tools = fs.readFileSync(path.join(ROOT, 'js/pages/settings/Tools.js'), 'utf8');
+  const i = tools.indexOf('function renderBackupRows()');
+  const body = i < 0 ? '' : tools.slice(i, tools.indexOf('\n}\n', i));
+  // 剥离注释：清理留痕里会写旧文案（「原顶部工具栏…已删除」），那是文档不是 DOM
+  const code = body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  check(!/btnRefreshBk|刷新列表|共 \$\{disk\.length\} 份备份/.test(code),
+    'F1 原顶部工具栏的「刷新列表 / 共 N 份备份」已删除（改为顶部单行）');
+  check(!/标「覆盖前存档」的那份是/.test(code),
+    'F2 覆盖前存档的冗长说明句已删除');
+  check(/backup-sec-title[^>]*>[\s\S]{0,200}id="btnOpenBkFolder">打开备份文件夹/.test(code)
+    && (code.match(/btnOpenBkFolder/g) || []).length === 1
+    && code.indexOf('btnOpenBkFolder') < code.indexOf('data-file='),
+    'F3 打开备份文件夹位于分区标题右侧、恢复按钮之前，且只出现一次');
+  check(!/btnRefreshBk/.test(tools), 'F4 刷新列表的点击分支已删除');
+  const ti = tools.indexOf('function renderTrashRows()');
+  const tbody = ti < 0 ? '' : tools.slice(ti, tools.indexOf('\n}\n', ti));
+  const tcode = tbody.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  check(!/btnRefreshTrash|>\s*刷新\s*</.test(tcode) && !/btnRefreshTrash/.test(tools),
+    'F5 回收站弹窗的手动「刷新」按钮与点击分支已删除');
+  const hi = tools.indexOf('function renderBackupHealth(');
+  const hbody = hi < 0 ? '' : tools.slice(hi, tools.indexOf('\n}\n', hi));
+  const hcode = hbody.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  check(/<span>\$\{count\} 份备份<\/span>/.test(code)
+    && !/占用 |fmtSize|最近 /.test(code + hcode)
+    && !/暂无备份（保存数据后会自动留存/.test(tools),
+    'F6 顶部只报「N 份备份」，不报占用/最近，空备份提示句已删除');
+})();
+
 if (fail) {
   console.log('❌ 备份列表：' + fail + ' 项不符（通过 ' + pass + '）');
   fails.forEach(function (f) { console.log('   ✗ ' + f); });
