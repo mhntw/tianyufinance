@@ -442,8 +442,8 @@ const refreshAll = H.refreshAll;
       '<div class="modal-box">' +
         '<div class="modal-title">导入账套' +
           '<button class="modal-x" data-modal-close="1" aria-label="关闭">×</button></div>' +
-        '<div class="modal-body" style="line-height:1.75;word-break:break-word;">' +
-          '<div class="ig-body">' +
+        '<div class="modal-body">' +
+          '<div>' +
             '<div class="ig-opt">' +
               '<div class="ig-h">① 本软件账套（.json）</div>' +
               '<div class="ig-d">选择本软件账套备份文件直接导入（均新增一本，不覆盖当前账套）。</div>' +

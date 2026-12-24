@@ -1209,6 +1209,7 @@ function bindTmplTreeItems(ul) {
 function selectSettleTemplate(id, t0) {
   settleTmplSelectedId = id;
   var t = findSettleTemplate(id) || t0;
+  var hint = $('settleTmplSystemHint'); if (hint) hint.style.display = 'none';
   renderSettleTmplTree();
   // 所有模板都走同一个 FormPanel，只根据 t.custom 切换 extra 区域（成本参数 vs 分录表格）
   var formPanel = $('settleTmplFormPanel');
@@ -1227,14 +1228,16 @@ function selectSettleTemplate(id, t0) {
     ];
     renderNewTplRows();
   } else {
-    // 系统模板：隐藏分录表格，显示通用参数区（按模板类型显示子项）
+    // 系统模板：隐藏分录表格，显示通用参数区（只读展示，按模板类型显示子项）
     var custExtra2 = $('settleTmplCustomExtra'); if (custExtra2) custExtra2.style.display = 'none';
     var sysExtra = $('settleTmplSystemExtra'); if (sysExtra) sysExtra.style.display = '';
     // 全部子项先隐藏，再按模板 id 逐个显示
-    // 只有 profit 还有系统参数区；vat/surTax/incTax（2026-09-18）、cost（2026-11-03）已下线；
-    // dep（2026-12-22 恢复为系统模板）无可配置子项（凭证日期/字/摘要由系统固定生成，表单里隐藏）。
+    // 只有 profit 还有系统参数区；dep（2026-12-22 恢复为系统模板）无可配置子项
+    // （凭证日期/字/摘要由系统固定生成，表单里隐藏）。系统模板一律只读，仅展示当前口径。
+    var sysReadOnly = isSystemSettleTmpl(t);
+    if (hint) hint.style.display = sysReadOnly ? '' : 'none';
     var show = {
-      profit: { profitTarget: true, summaryText: true, separate: true }
+      profit: { profitTarget: true, separate: true }
     }[t.id] || {};
     function toggle(id, on) { var el = $(id); if (el) el.style.display = on ? '' : 'none'; }
     toggle('settleTmplProfitParams', !!show.profitTarget);
@@ -1243,8 +1246,18 @@ function selectSettleTemplate(id, t0) {
     fillSubjectField('settleTmplProfitTarget', t.targetSubj || '');
     // 留空的语义 = 用「本年利润」科目角色；用 placeholder 说清楚默认落到哪个科目
     var ptEl = $('settleTmplProfitTarget');
-    if (ptEl) ptEl.placeholder = '留空＝' + S.profitYearCode() + '（本年利润）';
-    var ps = $('settleTmplProfitSeparateSel'); if (ps) ps.value = (t.separate !== false) ? 'true' : 'false';
+    if (ptEl) {
+      ptEl.placeholder = '留空＝' + S.profitYearCode() + '（本年利润）';
+      ptEl.readOnly = sysReadOnly;
+      ptEl.title = sysReadOnly ? '系统默认模板，不可修改' : '';
+      if (ptEl.classList) ptEl.classList.toggle('stm-name-ro', sysReadOnly);
+    }
+    var ps = $('settleTmplProfitSeparateSel');
+    if (ps) {
+      ps.value = (t.separate !== false) ? 'true' : 'false';
+      ps.disabled = sysReadOnly;
+      ps.title = sysReadOnly ? '系统默认模板，不可修改' : '';
+    }
   }
 }
 
@@ -1289,7 +1302,13 @@ function fillSettleTmplForm(t) {
     en.disabled = isSystem;
     en.title = isSystem ? '系统默认模板，始终启用，不可停用' : '';
   }
-  var wd = $('settleTmplFormWord'); if (wd) { if (!wd.options.length) fillWordOptions(wd); wd.value = t.word || '记'; }
+  var wd = $('settleTmplFormWord');
+  if (wd) {
+    if (!wd.options.length) fillWordOptions(wd);
+    wd.value = t.word || '记';
+    wd.disabled = isSystem;
+    wd.title = isSystem ? '系统默认模板，不可修改' : '';
+  }
   // 凭证日期：系统模板显示真实计算日期（如 2026-08-31）并锁定；自定义/预置保留下拉可选
   var dt = $('settleTmplFormDate');
   var dtText = $('settleTmplFormDateText');
@@ -1299,11 +1318,20 @@ function fillSettleTmplForm(t) {
     else { dtText.style.display = 'none'; }
   }
   if (dt) dt.style.display = isSystem ? 'none' : '';
-  var sm = $('settleTmplSummaryText'); if (sm) { sm.value = t.summaryText || ''; sm.readOnly = false; if (sm.classList) sm.classList.remove('stm-name-ro'); sm.placeholder = isSystem ? '留空则按系统规则自动生成摘要' : '留空则用模板名称作为默认摘要'; }
-  /* dep（计提折旧）系统模板没有可配置项（凭证字 / 摘要 / 日期 / 分录均由 store.depreciateMonth
-     统一生成，不读模板字段）：隐藏整个通用卡片头，模板设置里只留「启用」开关。 */
+  var sm = $('settleTmplSummaryText');
+  if (sm) {
+    sm.value = t.summaryText || '';
+    sm.readOnly = isSystem;
+    sm.title = isSystem ? '系统默认模板，不可修改' : '';
+    if (sm.classList) sm.classList.toggle('stm-name-ro', isSystem);
+    sm.placeholder = isSystem ? '留空则按系统规则自动生成摘要' : '留空则用模板名称作为默认摘要';
+  }
+  /* 系统模板（profit / dep）只读：凭证日期 / 凭证字 / 摘要由系统固定生成，隐藏整个通用卡片头；
+     保存按钮也隐藏，避免「点了没反应」。自定义/预置模板仍保留完整编辑入口。 */
   var cardHd = formPanel.querySelector ? formPanel.querySelector('.stm-card-hd') : null;
-  if (cardHd) cardHd.style.display = (t.id === 'dep') ? 'none' : '';
+  if (cardHd) cardHd.style.display = isSystem ? 'none' : '';
+  var saveBtn = $('btnSettleTmplSave');
+  if (saveBtn) saveBtn.style.display = isSystem ? 'none' : '';
 
   // 结转销售成本专属参数区（settleTmplCostExtra）已随功能下线移除（2026-11-03）
 }
@@ -1667,19 +1695,15 @@ function saveSettleTmplForm() {
     t = findSettleTemplate(editingCustomId);
   }
   if (!t) return;
+  // 系统模板（profit / dep）只读：即使绕过界面直接调用也不改任何字段（历史已存值原样保留）
+  if (isSystemSettleTmpl(t)) { showToast('系统默认模板不可修改', 'warn'); return false; }
   // 从 input 读模板名称（仅自定义/预置模板可改名）
   var nm = $('settleTmplFormName'); if ((t.custom || t.preset) && nm && nm.value.trim()) t.name = nm.value.trim();
-  // 系统模板（profit / dep）始终启用、不可停用（开关在 fillSettleTmplForm 里已置灰）
   var en = $('settleTmplFormEnabled');
-  if (en) t.enabled = isSystemSettleTmpl(t) ? true : en.checked;
+  if (en) t.enabled = en.checked;
   var wd = $('settleTmplFormWord'); if (wd) t.word = wd.value || '记';
   // cost 模板参数收集已随功能下线移除（2026-11-03）
-  // 系统模板通用参数（profit / dep；vat / surTax / incTax 已下线 2026-09-18）
-  if (t.id === 'profit') {
-    var pt = $('settleTmplProfitTarget'); if (pt) t.targetSubj = pt.value.trim();
-    var ps = $('settleTmplProfitSeparateSel'); if (ps) t.separate = ps.value === 'true';
-  }
-  // 凭证摘要（通用卡片头）：所有模板均可编辑并保存
+  // 凭证摘要（通用卡片头）：自定义/预置模板可编辑并保存（系统模板已在上方硬拒绝）
   var sm = $('settleTmplSummaryText'); if (sm) t.summaryText = sm.value;
   // 凭证日期（当期日期 / 期末最后一天）
   var dt = $('settleTmplFormDate'); if (dt) t.voucherDate = dt.value || 'period';

@@ -94,6 +94,15 @@ in3.focus();
 const list = popOf().children[0];
 ck((list.innerHTML.match(/subj-range-row/g) || []).length === 2, 'limit=2 时 3 个科目只渲染 2 行');
 
+// 只读输入框不弹层（系统模板「转入科目」只读展示时点击不能改值）
+fireDocument('mousedown', new El('div')); // 先关掉 in3 的弹层，避免干扰计数
+const roPicks = [];
+const inRo = new El('input');
+inRo.readOnly = true;
+bindSubjectPicker(inRo, { getSubjects: () => subs.slice(), onPick: (code) => roPicks.push(code) });
+inRo.focus(); inRo.dispatch('click', {}); inRo.value = '1002'; inRo.dispatch('input', {});
+ck(popCount() === 0 && roPicks.length === 0, 'readOnly 输入框聚焦/点击/输入均不弹科目层');
+
 // matchSubjectCode（查凭证科目过滤用）
 ck(matchSubjectCode(null, '1001') === true, 'matchSubjectCode(null) = 全部命中');
 ck(matchSubjectCode(new Set(['1001']), '1001') === true && matchSubjectCode(new Set(['1001']), '1002') === false, 'matchSubjectCode(集合) 精确命中');

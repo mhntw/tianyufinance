@@ -208,6 +208,8 @@ export function bindSubjectPicker(input, opts) {
   function isMine() { return !!openPop && openPop._anchor === input; }
 
   function doOpen() {
+    // 只读/禁用输入框不弹科目层（如系统模板的「转入科目」只读展示，点击不能改值）
+    if (input.readOnly || input.disabled) return;
     if (isMine()) return; // 已经是本输入框的弹层，无需重建（避免重复建浮层）
     buildSubjectPop(input, pickSubjects(), function (code) {
       // 回传科目对象（供「新增科目编码」等仅提示场景展示父科目）；是否写回 input 由调用方的 onPick 决定

@@ -259,6 +259,18 @@ check(!/localStorage\.setItem\(\s*SETTLE_TMPL_KEY/.test(settleSrc),
 check(!/settle_templates_v1/.test(storeSrc),
   'store.js 不得再出现 settle_templates_v1（第二个写入方会让账套重新分裂成两套真值）');
 check(!/localStorage\.setItem\(\s*STL_KEY/.test(storeSrc), 'store.js 不得再写 STL_KEY');
+/* 系统模板（结转损益 / 计提折旧）只读：界面全锁 + 保存入口硬拒绝；
+   只锁 UI、不重置历史已存参数（见 ⑦ 的整体保留语义）。 */
+const formFn = settleSrc.slice(settleSrc.indexOf('function fillSettleTmplForm('), settleSrc.indexOf('function fillWordOptions('));
+const selFn = settleSrc.slice(settleSrc.indexOf('function selectSettleTemplate('), settleSrc.indexOf('function fillSubjectField('));
+check(/if \(isSystemSettleTmpl\(t\)\) \{ showToast\('系统默认模板不可修改'/.test(settleSrc),
+  '系统模板保存入口必须硬拒绝修改（绕过界面也不改字段）');
+check(/wd\.disabled = isSystem/.test(formFn) && /sm\.readOnly = isSystem/.test(formFn)
+  && /cardHd\.style\.display = isSystem \? 'none'/.test(formFn)
+  && /saveBtn\.style\.display = isSystem \? 'none'/.test(formFn),
+  '系统模板的凭证字/日期/摘要与保存按钮一律锁定或隐藏');
+check(/ptEl\.readOnly = sysReadOnly/.test(selFn) && /ps\.disabled = sysReadOnly/.test(selFn),
+  '结转损益系统参数（转入科目 / 凭证分类）只读展示，不可修改');
 
 /* ---------- 汇总 ---------- */
 if (fail) {

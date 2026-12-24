@@ -287,8 +287,8 @@ function baseBook(fixedAssets) {
     'E14 模板设置列表里系统模板带「系统默认」角标（一眼区分于自建模板）');
   check(/en\.checked = isSystem \? true : !!t\.enabled;\s*en\.disabled = isSystem;/.test(settleSrc)
     && /if \(isSystemSettleTmpl\(t\)\) \{ _tmplEnCb\.checked = true; return; \}/.test(settleSrc)
-    && /if \(en\) t\.enabled = isSystemSettleTmpl\(t\) \? true : en\.checked;/.test(settleSrc),
-    'E15 系统模板启用开关置灰锁定（fill 置灰 + change 忽略 + save 强制 true）');
+    && /if \(isSystemSettleTmpl\(t\)\) \{ showToast\('系统默认模板不可修改'/.test(settleSrc),
+    'E15 系统模板启用开关置灰锁定（fill 置灰 + change 忽略 + save 硬拒绝）');
   check(/var settingOp = opts\.system \? ''/.test(settleSrc)
     && /sysTag \+ settingOp/.test(settleSrc)
     && /\.settle-card-system-tag\s*\{[^}]*margin-left:\s*auto;/.test(cssSrc),

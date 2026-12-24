@@ -682,9 +682,8 @@ img, svg { display: block; max-width: 100%; }
   -webkit-appearance: none; appearance: none;   /* 【2026-10-06】去除 type=search 原生放大镜/清除×装饰，与全站输入框统一渲染 */
 }
 .subj-search:focus { border-color: var(--ty-blue); }
-/* 凭证模板弹窗列表（jinbooks 风格：搜索条 + 分组行式列表） */
-#vchTplModal .modal-box { width: 650px; max-width: calc(100vw - 32px); }
-.vch-tpl-body { padding: var(--sp-3) var(--sp-4) var(--sp-3); }
+/* 凭证模板弹窗列表（jinbooks 风格：搜索条 + 分组行式列表）；宽度走 .modal-wide 自适应（按分录预览最长行撑开，400~780） */
+/* 原 .vch-tpl-body 私有 12px 内边距已删除，正文统一由 .modal-body 基线提供（16px） */
 .vch-tpl-top { display: flex; align-items: center; }
 .vch-tpl-searchbox {
   flex: 1; display: flex; align-items: center; gap: var(--sp-2); height: 32px;
@@ -1386,6 +1385,7 @@ label.req::before {
   font-size: var(--fs-md);
   color: var(--ty-text-3);
   margin-left: var(--sp-2);
+  line-height: var(--lh-base);
   white-space: nowrap;
 }
 .form-hint:empty { display: none; }
@@ -2535,25 +2535,33 @@ label.req::before {
    区别只在"内容超高时能否滚动" —— 原先超高内容既裁掉又看不到，现在可滚。
    注：.modal-box.modal-wide 自己写了 overflow: visible 且更具体，不受本行影响 ✓ */
 /* ============================================================
-   弹窗尺寸档位（2026-10-27 收敛，全站只用这 5 档）
-     400   常规：表单 / 设置 / 确认（基类，含科目、云同步、新建账套等）
-     650   列表选择器：从模板生成凭证
-     780   宽表单 / 多列表格：固定资产卡片、凭证回收站、部门职员、变动记录
-     950   超宽表格
-     1134  左树 + 右表单：结账凭证模板设置
-   新增弹窗请直接复用上面某一档，不要再临时写 420 / 460 / 520 这类中间值 ——
-   这正是此前"每个弹窗都不一样宽"的来源。
-   配套约定：所有弹窗标题栏右上角必须有 ×（标记 data-modal-close 即自动生效）；
-            主操作显式标 .btn-primary，按钮顺序 [危险/辅助] [主操作] [取消]。
+   弹窗尺寸规则（2026-12-23 全站收口）——宽度由「内容类型」决定，不靠各弹窗手写魔法数字：
+     常规 400      : 单列表单 / 设置 / 确认 / 说明 / 单列短列表（基类默认，含动态弹窗）
+     自适应 400~780: .modal-wide —— 列表 / 表格 / 带预览的条目，宽度随内容伸缩（fit-content）：
+                     从模板生成凭证、凭证回收站、变动记录
+     超宽 920      : .modal-wide.modal-xwide —— 仅固定资产卡片（双列表单，148px 标签栏）
+     双栏 1134     : .settle-tmpl-box —— 结账凭证模板设置（左树 200 + 右表单）
+   为什么列表类改成 fit-content：.modal-wide 曾写死 780 / 920，结果「查看备份 / 回收站」
+   这类「一行文案 + 小按钮」的短列表被撑出大片空白（实测 740px 行里内容只占约 276px）；
+   而凭证回收站 7 列表格、模板分录预览又确实需要更宽。现在宽档不再写死像素，由内容撑开、
+   限制在 400~780 之间；只有需要稳定两列排版的固定资产卡片（920）与双栏结账模板（1134）固定宽度。
+   新增弹窗：单列表单直接用基类；列表/表格加 .modal-wide 让内容决定宽度；不要再按 id 写 width。
+   结构统一：.modal-title（固定 42px）+ .modal-body（唯一滚动区，16px 内边距）+
+            .modal-actions（固定 16px 内边距）。
+   配套约定：标题栏右上角必须 ×（data-modal-close）；主操作显式 .btn-primary，
+            按钮顺序 [危险/辅助] [主操作] [取消]。
    ============================================================ */
 .modal-box {
-  width: 400px;                    /* 常规弹窗统一档位（2026-10-27）：原 380，与 420/460/480/520 一并收敛 */
+  width: 400px;                    /* 常规档（2026-10-27 由 380 收敛；2026-12-23 三档定稿） */
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 64px);
   background: var(--ty-white);
   border-radius: 4px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, .22);
-  overflow: auto;
+  /* 统一骨架：标题栏固定、正文区滚动、按钮区固定（见下方 .modal-title / .modal-body / .modal-actions） */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   animation: modal-in .16s ease;
 }
 
@@ -2564,6 +2572,7 @@ label.req::before {
 
 .modal-title {
   height: 42px;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2575,17 +2584,54 @@ label.req::before {
   border-bottom: 1px solid var(--ty-border);
 }
 
-/* 弹窗正文容器（2026-10-27 收敛）：只负责「超高可滚动」，不加 padding ——
-   各弹窗内容自带内边距（.vch-tpl-body / .qs-body / 表格自身等），加了会双重留白。
-   此前只有 dialog-bridge 用内联样式模拟滚动，index.html 里另外 5 处 .modal-body 都没有约束。 */
+/* 弹窗正文容器（2026-12-23 定稿）：所有弹窗一律把内容放进 .modal-body ——
+   它是唯一滚动区（标题栏与按钮区固定），内边距 16px，底部 16px 由 .modal-actions 顶距提供，
+   故此处底内边距为 0（无按钮区的弹窗由 :last-child 规则补回 16px）。
+   此前只有一半弹窗有 .modal-body，另一些把 .form-row 直接挂在 .modal-box 下：
+   结果 ① 内容超高时整盒连标题一起滚；② 正文末行到按钮的间距 16px / 32px 两种并存。 */
 .modal-body {
-  max-height: 60vh;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--sp-4) var(--sp-4) 0;
   overflow: auto;
+  /* 中文正文基线：14px / 1.5 行高，段距 8px，长路径/URL 折行不撑破弹窗。
+     界面说明文字用「无首行缩进 + 段距」，列表用悬挂缩进（符号凸出、文字对齐），
+     不套书籍正文的「首行缩进 2 字符」。 */
+  line-height: var(--lh-base);
+  overflow-wrap: break-word;
 }
-/* 账套维护两个结果弹窗（查看备份 / 回收站）：正文沿用 .modal-body 的
-   超高滚动，只补内边距；不新增类名，避免样式契约基线漂移。 */
-#backupListModal .modal-body,
-#trashPanelModal .modal-body { padding: var(--sp-4); }
+.modal-box > .modal-body:last-child { padding-bottom: var(--sp-4); }
+/* 中文正文段落 / 列表悬挂缩进：静态弹窗与动态弹窗共用同一套排版 */
+.modal-box .modal-para {
+  margin: 0 0 var(--sp-2);
+  line-height: var(--lh-base);
+}
+.modal-box .modal-list {
+  margin: 0 0 var(--sp-1);
+  padding-left: 1em;
+  text-indent: -1em;
+  line-height: var(--lh-base);
+}
+.modal-box .modal-para:last-child,
+.modal-box .modal-list:last-child { margin-bottom: 0; }
+/* 结构化中文段落同时带 .set-hint（灰字）时，覆盖 .set-hint 的顶距/边距：
+   左右 16px 统一由 .modal-body 提供（此处 padding 0），符号贴正文左缘、文字缩进 1em。 */
+.modal-box .set-hint.modal-para {
+  margin: var(--sp-4) 0 var(--sp-2);
+  padding: 0;
+}
+.modal-box .set-hint.modal-para:first-child { margin-top: 0; }
+.modal-box .set-hint.modal-para:last-child { margin-bottom: 0; }
+.modal-box .set-hint.modal-list {
+  margin: 0 0 var(--sp-1);
+  padding: 0 0 0 1em;
+  text-indent: -1em;
+}
+.modal-box .set-hint.modal-list:last-child { margin-bottom: 0; }
+.modal-box .set-hint.modal-para + .set-hint,
+.modal-box .set-hint.modal-list + .set-hint { margin-top: 0; }
+/* 紧凑弹窗里连续多条说明句之间的段距 */
+.modal-box .set-hint + .set-hint { margin-top: var(--sp-2); }
 
 /* 部门档案卡片（#deptGrid，「系统设置」页；2026-10-27 从工资页弹窗迁入）：
    .grid 是 table-layout:auto，短内容列会被摊成差不多宽。这里给「编码 / 操作」定宽，
@@ -2597,28 +2643,35 @@ label.req::before {
 #deptGrid th:nth-child(3), #deptGrid td:nth-child(3) { width: 150px; }
 
 .modal-box .form-row {
-  padding: var(--sp-3) var(--sp-4) 0;
+  padding: 0;
 }
+/* 弹窗表单行统一在 .modal-body 内：左右 16px 与首行顶距由正文容器提供，行与行之间 16px */
+.modal-box .modal-body > .form-row { margin-top: var(--sp-4); }
+.modal-box .modal-body > .form-row:first-child { margin-top: 0; }
 
-/* 【2026-10-27 删除】原 .modal-box .form-row label { width:82px; text-align:left }
-   —— 它与紧凑弹窗的「左对齐 + 冒号」、固定资产卡片的「134px 右对齐」三种写法并存，
-   同一屏里 label 对齐方式五花八门。现在统一继承 .form-row label（96px / 右对齐），
-   只有固定资产卡片弹窗例外（9 字标签，由 #assetModal 给 134px）。 */
+/* 【2026-12-23】弹窗内表单标签改为左对齐：
+   原先继承 .form-row label 的 96px 右对齐 —— 对「姓名」「启用期间」这类 2~4 字短标签，
+   文字被推到 96px 栏的右侧，左侧空出一大片，看起来像「首行缩进」。
+   现在标签仍占固定栏宽（各行输入框保持同一列），但文字从正文左缘（16px）起排。
+   固定资产卡片弹窗仍是 148px 栏宽（9 字标签），同样左对齐。 */
+.modal-box .form-row > label { text-align: left; }
 
 .modal-box .form-row .inp { flex: 1; width: auto; min-width: 0; font-size: var(--fs-md); }
 
 /* 【2026-10-27 统一】原紧凑弹窗（.modal-compact）用「label 左对齐 + 冒号 + 宽度自适应」，
-   与常规弹窗的右对齐并存，显得杂乱；现已删除这组覆盖，所有弹窗统一 96px 右对齐。
-   实测弹窗内最长标签 5 字（服务器地址），96px 足够。 */
-/* 弹窗内说明文字：与 form-row 左边缘对齐（16px），上间距 12px 统一 */
-.modal-box .set-hint { padding: var(--sp-3) var(--sp-4) 0; margin: 0; }
+   与常规弹窗的右对齐并存，显得杂乱；现已删除这组覆盖，所有弹窗统一 96px 栏宽。
+   实测弹窗内最长标签 5 字（服务器地址），96px 足够；对齐方式为左对齐（见上）。 */
+/* 弹窗内说明文字：统一由 .modal-body 提供 16px 左右边距，说明句之上留 16px 顶距；
+   不再是「padding:16px 16px 0」的写法（否则放进 .modal-body 会双重留白）。 */
+.modal-box .set-hint { padding: 0; margin: var(--sp-4) 0 0; }
+.modal-box .modal-body > .set-hint:first-child { margin-top: 0; }
 /* 云同步设置弹窗：URL 较长，用常规 400px 档即可（弹窗宽度已全站收敛，不再单独加宽） */
 /* 新增科目弹窗：宽度贴合内容（fit-content），保证每行一行排完且不过宽 */
 /* 【2026-10-04】min-width 会**压过** max-width（CSS 规则），故基类那条守卫管不住它 ——
    这里用 min() 让"420px 的舒适宽度"与"视口上限"取小值，窄窗口下才不会撑破。 */
 /* 2026-10-27：由 fit-content 改为固定 400px（常规档）—— 与全站弹窗同宽；
    内容仍能自适应：6 个辅助核算复选框在 .chk-group 内换行，不会撑破弹窗。 */
-#subjectModal .modal-box { width: 400px; max-width: calc(100vw - 32px); }
+/* #subjectModal 宽度沿用基类 400px（此处重复声明已删除） */
 #subjectModal .form-row { flex-wrap: nowrap; }
 #subjectModal .form-row .chk-group {
   flex: 1 1 auto; min-width: 0;
@@ -2628,23 +2681,7 @@ label.req::before {
   width: auto; flex: none; text-align: left; font-weight: normal; margin: 0;
 }
 #subjectModal .form-row .chk-group label input[type="checkbox"] { margin-right: var(--sp-1); vertical-align: middle; }
-/* 记账员设置弹窗：说明文字 */
-.operator-hint {
-  margin: var(--sp-3) var(--sp-4) var(--sp-3);
-  padding-top: var(--sp-3);
-  font-size: var(--fs-md);
-  line-height: var(--lh-base);
-  color: var(--ty-text-3);
-  border-top: 1px solid var(--ty-content-bg);
-}
-/* 记账员设置弹窗：醒目引导（提示填真实姓名） */
-.operator-guide {
-  margin: var(--sp-3) var(--sp-4) 0;
-  font-size: var(--fs-md);
-  font-weight: 600;
-  color: var(--ty-blue);
-}
-.operator-box .modal-actions { padding-bottom: var(--sp-4); }
+/* 记账员设置弹窗说明已并入通用 .set-hint（原 .operator-guide / .operator-hint 私有样式已删除） */
 
 /* 【2026-10-27 统一】原 .inp-sel 固定 226px，而 .inp 是 flex:1 撑满 ——
    同一个弹窗里输入框和下拉框右边缘对不齐，看着长短不一。
@@ -2663,24 +2700,26 @@ label.req::before {
 }
 .cl-links .btn:hover { text-decoration: underline; color: var(--ty-blue-dark); }
 
-/* 宽弹窗表单： left/right 两栏布局 */
+/* 宽弹窗（列表 / 表格 / 预览）：宽度由内容决定，限制在 400~780 之间；
+   不再写死 780/920 —— 内容短就收窄，表格/预览长就撑宽，到 780 封顶后由正文区滚动。 */
 .modal-box.modal-wide {
-  width: 780px;                    /* 2026-10-27 整体缩窄：820 → 780 */
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 64px);
-  overflow: visible;
-  display: flex;
-  flex-direction: column;
+  width: fit-content;
+  min-width: min(400px, calc(100vw - 32px));
+  max-width: min(780px, calc(100vw - 32px));
+}
+/* 只有固定资产卡片需要稳定的 920 双列宽度（叠加在 .modal-wide 上，必须覆盖其上限） */
+.modal-box.modal-xwide {
+  width: 920px;
+  max-width: min(920px, calc(100vw - 32px));
 }
 .modal-box.modal-wide .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   column-gap: 0;
   align-items: start;
-  overflow-y: auto;
-  padding-bottom: var(--sp-2);
+  padding-bottom: 0;               /* 底部留白统一由 .modal-actions 的 16px 提供（元素本身即 .modal-body） */
 }
-.modal-box.modal-wide .form-grid .form-row { padding: var(--sp-3) var(--sp-4) 0; }
+/* .form-grid .form-row 顶距统一继承 .modal-box .form-row 的 16px（此处原 12px 覆盖已删除） */
 .modal-box.modal-wide .form-grid .form-row .inp,
 .modal-box.modal-wide .form-grid .form-row .inp-sel { width: 100%; max-width: 250px; }
 .modal-box.modal-wide .form-grid .form-row-full { grid-column: 1 / -1; }
@@ -2693,7 +2732,6 @@ label.req::before {
    ② 输入框吃满标签右侧剩余宽度，不再固定 120px；
    ③ 辅助提示换到输入框下一行，允许换行，不再挤压输入框；
    ④ 窗口 ≤760px 自动改单栏，避免两栏在窄屏下继续挤压。 */
-#assetModal .modal-box.modal-wide { width: 920px; }
 #assetModal .form-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 #assetModal .form-row {
   flex-wrap: wrap;
@@ -2712,35 +2750,34 @@ label.req::before {
   min-width: 0;
   max-width: none;
 }
+#assetModal #btnAddDeptInForm { flex: 0 0 auto; margin-left: 8px; white-space: nowrap; }
 #assetModal .form-row input[type="date"] { max-width: none; }
 #assetModal .form-row .form-hint {
   flex: 1 1 calc(100% - 160px);
   margin-left: 160px;
   white-space: normal;
-  line-height: 1.45;
 }
 #assetModal .form-row-full .inp { max-width: none; }
 #assetModal .form-row-full > #assetEditHint {
   flex: 1 1 100%;
   margin-left: 0;
   white-space: normal;
-  line-height: 1.5;
 }
 #assetModal .form-row .btn-link { flex: 0 0 auto; }
 @media (max-width: 760px) {
   #assetModal .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
-/* 分组标题（新增卡片"基本信息"等） */
+/* 分组标题（新增卡片"基本信息"等）：在 .modal-body.form-grid 内，左右 16px 已由正文容器给出 */
 .form-section-title {
   grid-column: 1 / -1;
   font-size: var(--fs-md);
   font-weight: 400;
   color: var(--ty-text-1);
-  padding: var(--sp-3) var(--sp-4) 0;
+  padding: var(--sp-4) 0 0;
   margin-top: var(--sp-1);
   border-top: 1px solid var(--ty-border);
 }
-.form-section-title:first-child { border-top: none; margin-top: 0; }
+.form-section-title:first-child { border-top: none; margin-top: 0; padding-top: 0; }
 
 /* 资产类别快捷筛选栏已随固定资产类别维度下线（2026-10-27 路线 C）：
    页面左树只剩部门，卡片表单/列表不再有类别，对应 .asset-cat-bar 系列样式已整体删除。 */
@@ -2794,6 +2831,7 @@ label.req::before {
    操作列 / 凭证列左对齐，金额列右对齐（与 th 类一致） */
 
 .modal-actions {
+  flex: 0 0 auto;
   display: flex;
   justify-content: flex-end;
   gap: var(--sp-2);
@@ -2932,14 +2970,15 @@ label.req::before {
 /* 右侧 main */
 .settle-tmpl-main {
   flex: 1;
-  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+  min-width: 0;                    /* 窄窗口下不被左侧 200px 树挤破、不与左栏重叠 */
+  padding: 0;                      /* 内边距下移到 head / form，避免与它们的 padding 双重叠加 */
   overflow-y: auto;
 }
 .settle-tmpl-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--sp-3) var(--sp-4);
+  padding: var(--sp-4) var(--sp-5);
   border-bottom: 1px solid var(--grid-line);
 }
 .settle-tmpl-head-left { display: flex; align-items: center; gap: var(--sp-2); }
@@ -3016,13 +3055,13 @@ label.req::before {
 /* 系统模板启用开关置灰锁定（始终启用，不可停用） */
 .settle-tmpl-switch input:disabled { cursor: not-allowed; }
 .settle-tmpl-switch input:disabled + i { opacity: .55; cursor: not-allowed; }
-/* 表单行（flex--3nLNX + label 107px） */
-.settle-tmpl-form { padding-top: var(--sp-1); }
+/* 表单行（flex--3nLNX + label 107px）：与 .settle-tmpl-head 同一 24px 左右基线 */
+.settle-tmpl-form { padding: var(--sp-4) var(--sp-5); }
 .settle-tmpl-form .flex--3nLNX {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-3) 0;
+  padding: var(--sp-4) 0;
 }
 .settle-tmpl-form .label--315S5 {
   width: 107px;
@@ -3300,10 +3339,14 @@ label.req::before {
 }
 #vRows .v-subj-bal:empty { display: none; }
 
-/* 备份行：文案靠左、恢复按钮靠右，与分区标题右侧的「打开备份文件夹」同一条竖线；
-   旧 flex-start 让按钮紧跟文案，780px 宽的弹窗右侧空出一大片（实测 740px 行空 464px）。 */
+/* 备份行：文案靠左、恢复按钮靠右（space-between）。
+   【2026-12-23 宽度根因修正】此列表每行只有「一行文案 + 一个 24px 小按钮」，
+   但弹窗早年从行内结果区迁成模态时误套了 .modal-wide（780，后来还被拉到 920）——
+   实测行宽 740px 里文案只占约 276px，右侧整片空白；旧注释里的「780px 弹窗」就是来由。
+   现改回常规 400 档，space-between 只是把按钮贴到行的右边缘，不再是为了填满大空白。
+   文案允许换行，避免长账套名被省略号截掉「还剩 N 天」等关键信息。 */
 .backup-item { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--ty-border); border-radius: 4px; margin-bottom: var(--sp-2); font-size: var(--fs-md); }
-.backup-item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backup-item > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: var(--lh-base); }
 .backup-item > .btn { flex: 0 0 auto; }
 .btn-xs { height: 24px; min-width: 0; padding: 0 var(--sp-2); font-size: var(--fs-md); }
 
@@ -4314,8 +4357,7 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
 .scc-row + .scc-row { border-top: 1px dashed var(--ty-content-bg); }
 .scc-name { font-size: var(--fs-md); color: var(--ty-text); }
 .scc-sel { font-size: var(--fs-md); padding: var(--sp-1) var(--sp-2); border: 1px solid var(--ty-border-2); border-radius: 4px; background: var(--ty-white); }
-.settle-check-box { width: 400px; max-width: calc(100vw - 32px); }
-.settle-check-modal-body { padding: var(--sp-3) var(--sp-4); max-height: 62vh; overflow: auto; }
+/* 结账检查项弹窗正文已并入 .modal-body 基线（原 .settle-check-modal-body / .settle-check-box 私有宽度已删除） */
 
 /* 结账页：Tab 切换 */
 /* ============================================================
@@ -5204,7 +5246,7 @@ tr.row-hl > td:first-child { box-shadow: inset 3px 0 0 var(--ty-orange); }
    打开外部链接（如金蝶账套转换工具）也是同一套蓝字范式，不再单写。 */
 
 /* 导入格式选择对话框（Settings.openImportGateDialog）：两个来源选项，复用全站变量对齐 */
-.ig-body { padding: var(--sp-3) var(--sp-4); }
+/* 原 .ig-body 私有 12px 16px 内边距已删除（类亦移除），正文统一由 .modal-body 提供 16px */
 .ig-opt + .ig-opt { border-top: 1px solid var(--ty-border-2); margin-top: var(--sp-3); padding-top: var(--sp-3); }
 .ig-h { font-weight: 500; color: var(--ty-text); margin: 0 0 var(--sp-1); }
 .ig-d { color: var(--ty-text-2); font-size: var(--fs-md); margin: 0 0 var(--sp-2); }

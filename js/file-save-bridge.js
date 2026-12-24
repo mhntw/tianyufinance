@@ -118,7 +118,7 @@
       box.innerHTML =
         '<div class="modal-title">导出完成' +
           '<button class="modal-x" data-modal-close="1" aria-label="关闭">×</button></div>' +
-        '<div class="modal-body" style="padding:var(--sp-4);word-break:break-all;line-height:1.6;">' +
+        '<div class="modal-body">' +
           '<div style="color:var(--ty-text-3);margin-bottom:6px;">' + escHtml(o.desc || '文件已保存到：') + '</div>' +
           '<div style="font-family:monospace;font-size:var(--fs-md);color:var(--ty-blue-dark);background:var(--ty-blue-2);padding:8px 10px;border-radius:4px;">' + escHtml(path) + '</div>' +
         '</div>' +

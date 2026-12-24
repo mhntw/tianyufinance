@@ -91,9 +91,12 @@ ck(!/'aQty'/.test(lockedBlock) && /'aCleanAcct'/.test(lockedBlock) && /'aPurchas
   'B11 数量解锁、清理/购入/减值科目锁定');
 ck(/assetEditHint/.test(ASSET) && /修改不会影响已生成凭证、总账余额和折旧金额/.test(ASSET),
   'B12 已计提卡片提示明确「资料编辑不影响账务」');
-/* B13~B16：2026-12-21 固定资产卡片弹窗宽度/自适应/窄屏单栏 */
-const assetModalCss = (CSS.match(/#assetModal \.modal-box\.modal-wide\s*\{[^}]*\}/) || [''])[0];
-ck(/width:\s*920px/.test(assetModalCss), 'B13 固定资产弹窗加宽到 920px');
+/* B13~B16：2026-12-21 固定资产卡片弹窗宽度/自适应/窄屏单栏；B13 于 2026-12-23 改为 .modal-xwide 920 超宽档 */
+const xwideModalCss = (CSS.match(/^\.modal-box\.modal-xwide\s*\{[^}]*\}/m) || [''])[0];
+ck(/width:\s*920px/.test(xwideModalCss)
+  && /<div class="modal-box modal-wide modal-xwide">[\s\S]{0,200}固定资产卡片/.test(HTML)
+  && !/#assetModal \.modal-box/.test(CSS),
+  'B13 固定资产卡片走 .modal-xwide 920 超宽档（不再按 id 写宽度，列表类弹窗保持 780）');
 const assetInpCss = (CSS.match(/#assetModal \.form-row \.inp,\s*#assetModal \.form-row \.inp-sel\s*\{[^}]*\}/) || [''])[0];
 ck(/flex:\s*1 1 120px/.test(assetInpCss) && /max-width:\s*none/.test(assetInpCss),
   'B14 输入框自适应填满剩余宽度（不再固定 120px）');

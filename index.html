@@ -373,9 +373,9 @@
 
       <!-- 从模板生成凭证（常用业务结构，按账套保存；只存科目/摘要/方向，金额留空待填） -->
       <div class="modal" id="vchTplModal">
-        <div class="modal-box">
+        <div class="modal-box modal-wide">
           <div class="modal-title">从模板生成凭证<button class="modal-x" data-modal-close="1">×</button></div>
-          <div class="modal-body vch-tpl-body">
+          <div class="modal-body">
             <div class="vch-tpl-top">
               <div class="vch-tpl-searchbox">
                 <span class="iconcool sousuo icon--vch-tpl-search"></span>
@@ -383,6 +383,9 @@
               </div>
             </div>
             <div id="vchTplList" class="vch-tpl-list"></div>
+          </div>
+          <div class="modal-actions">
+            <button class="btn" data-modal-close="1">关闭</button>
           </div>
         </div>
       </div>
@@ -440,12 +443,11 @@
       </div>
 
       <div class="modal" id="operatorModal">
-        <div class="modal-box operator-box modal-compact">
+        <div class="modal-box">
           <div class="modal-title">记账员设置<button class="modal-x" data-modal-close="1">×</button></div>
           <div class="modal-body">
-            <div class="operator-guide">请填写你的真实姓名</div>
             <div class="form-row"><label>姓名</label><input id="opNameInput" class="inp" placeholder="如：张伟、李娜" maxlength="20"></div>
-            <p class="operator-hint">你的姓名将用于：凭证的制单人，以及操作日志记录。修改后，新录入凭证会记录你的名字；历史凭证仍保留原制单人信息，便于追溯。</p>
+            <p class="set-hint modal-para">请填写你的真实姓名。你的姓名将用于：凭证的制单人，以及操作日志记录。修改后，新录入凭证会记录你的名字；历史凭证仍保留原制单人信息，便于追溯。</p>
           </div>
           <div class="modal-actions">
             <button class="btn btn-primary" id="btnOpSave">确定</button>
@@ -694,7 +696,8 @@
 
         <!-- 卡片页工具栏：按「对卡片做事 / 数据进出 / 基础资料」**三组**排列，竖线分隔，从左到右按使用频率。
              两个刻意的取舍：
-               ① 只留「新增」一个主色按钮 —— 此前「新增 / 生成凭证 / 导入」三个都是 primary，一排三块蓝没有主次；
+               ① 只留「计提折旧」一个主色按钮（新增为次色）—— 计提折旧是每月高频主操作，
+                  新增卡片很少用；此前「新增 / 生成凭证 / 导入」三个都是 primary，一排三块蓝没有主次；
                ② 「生成凭证」改名「计提折旧」：它原本是双用途（没勾已清理卡片→计提折旧；勾了→生成清理凭证），
                   靠隐式条件切换谁都猜不到；改名后另一条路径收进「批量操作」。
              命名的另一处修正是「关联新增凭证」→「关联凭证」：前者与「生成凭证」字面相近、语义却**相反**
@@ -709,8 +712,8 @@
           <div class="filter-item"><label for="aDeptFilter">部门</label><select id="aDeptFilter"></select></div>
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-sm);"><input type="checkbox" id="fShowCleanedTop"> 显示已清理资产</label>
           <span class="orig-btn-sep"></span>
-          <button class="btn btn-primary" id="btnNewAsset">新增</button>
-          <button class="btn" id="btnAssetGenVoucher" title="按左侧期间对「全部应计提折旧的资产」计提并生成折旧凭证 —— 面向全部资产，不按勾选筛选（同一期间重复点击不会重复计提）">计提折旧</button>
+          <button class="btn" id="btnNewAsset">新增</button>
+          <button class="btn btn-primary" id="btnAssetGenVoucher" title="按左侧期间对「全部应计提折旧的资产」计提并生成折旧凭证 —— 面向全部资产，不按勾选筛选（同一期间重复点击不会重复计提）">计提折旧</button>
           <span class="orig-batch-wrap">
             <button class="btn ty-dropdown" id="btnAssetBatch">更多</button>
             <div class="orig-batch-menu" id="assetBatchMenu" hidden>
@@ -942,8 +945,9 @@
 
                 <!-- 结转销售成本参数区（settleTmplCostExtra）已随功能下线移除（2026-11-03） -->
 
-                <!-- 系统模板通用参数区（profit/dep/vat/surTax/incTax，按模板类型动态显示子项） -->
+                <!-- 系统模板通用参数区（profit/dep，按模板类型动态显示子项；只读展示，不可修改） -->
                 <div id="settleTmplSystemExtra" style="display:none">
+                  <p class="set-hint" id="settleTmplSystemHint" style="display:none">系统默认模板不可修改，仅可查看当前口径。</p>
                   <div id="settleTmplProfitParams" style="display:none">
                     <div class="flex--3nLNX">
                       <div class="label--315S5">转入科目：</div>
@@ -990,9 +994,9 @@
             </div>
             </div>
             <div class="modal" id="settleCheckModal">
-            <div class="modal-box settle-check-box">
+            <div class="modal-box">
             <div class="modal-title">结账检查项设置<button class="modal-x" data-modal-close="1">×</button></div>
-            <div class="settle-check-modal-body" id="settleCheckBody"></div>
+            <div class="modal-body" id="settleCheckBody"></div>
             <div class="modal-actions">
             <button class="btn" id="btnSettleCheckCancel">关闭</button>
             </div>
@@ -1390,35 +1394,39 @@
   </div>
 
   <!-- 账套维护两个结果区统一为静态弹窗（2026-12-22）：不再插在账套列表中间，
-       关闭/ Esc / 遮罩 / 焦点还原全走 TYModal（js/app.js:577），不另写显隐与键盘逻辑。 -->
+       关闭/ Esc / 遮罩 / 焦点还原全走 TYModal（js/app.js:577），不另写显隐与键盘逻辑。
+       这两个弹窗内容都是「一行文案 + 一个小按钮」的单列短列表，走常规 400 档；
+       此前误挂 .modal-wide（780 / 920）导致两侧大段留白（见 .backup-item 注释）。 -->
   <div class="modal" id="backupListModal" data-backdrop="close">
-    <div class="modal-box modal-wide">
+    <div class="modal-box">
       <div class="modal-title">查看备份<button class="modal-x" data-modal-close="1">×</button></div>
       <div class="modal-body backup-list" id="backupList"></div>
+      <div class="modal-actions"><button class="btn" data-modal-close="1">关闭</button></div>
     </div>
   </div>
 
   <div class="modal" id="trashPanelModal" data-backdrop="close">
-    <div class="modal-box modal-wide">
+    <div class="modal-box">
       <div class="modal-title">回收站<button class="modal-x" data-modal-close="1">×</button></div>
       <div class="modal-body backup-list" id="trashPanel"></div>
+      <div class="modal-actions"><button class="btn" data-modal-close="1">关闭</button></div>
     </div>
   </div>
 
   <div class="modal" id="newBookModal">
-    <div class="modal-box modal-compact">
+    <div class="modal-box">
       <div class="modal-title">新建账套<button class="modal-x" data-modal-close="1">×</button></div>
-      <div class="form-row">
-        <label>账套名称</label><input id="nbName" class="inp" placeholder="如：XX公司">
+      <div class="modal-body">
+        <div class="form-row">
+          <label>账套名称</label><input id="nbName" class="inp" placeholder="如：XX公司">
+        </div>
+        <div class="form-row">
+          <label>启用期间</label><input id="nbStart" class="inp" type="month">
+        </div>
+        <p class="set-hint modal-para">会计准则：小企业会计准则（2013）</p>
+        <p class="set-hint modal-list">· 创建新账套后将自动带入对应准则的常用科目表；</p>
+        <p class="set-hint modal-list">· 第二步请到「期初余额」录入期初数据。</p>
       </div>
-      <div class="form-row">
-        <label>启用期间</label><input id="nbStart" class="inp" type="month">
-      </div>
-      <p class="set-hint">
-        会计准则：小企业会计准则（2013）<br>
-        创建新账套后将自动带入对应准则的常用科目表；<br>
-        第二步请到「期初余额」录入期初数据。
-      </p>
       <div class="modal-actions">
         <button class="btn btn-primary" id="btnCreateBook">创建账套</button>
         <button class="btn" id="btnCancelNewBook">取消</button>
@@ -1427,12 +1435,14 @@
   </div>
 
   <div class="modal" id="renameBookModal">
-    <div class="modal-box modal-compact">
+    <div class="modal-box">
       <div class="modal-title">重命名账套<button class="modal-x" data-modal-close="1">×</button></div>
-      <div class="form-row">
-        <label>新名称</label><input id="rbName" class="inp" placeholder="如：XX公司">
+      <div class="modal-body">
+        <div class="form-row">
+          <label>新名称</label><input id="rbName" class="inp" placeholder="如：XX公司">
+        </div>
+        <p class="set-hint modal-para">仅更改账套的显示名称（顶部栏与报表表头），不影响「启用期间」与任何账务数据。</p>
       </div>
-      <p class="set-hint">仅更改账套的显示名称（顶部栏与报表表头），不影响「启用期间」与任何账务数据。</p>
       <div class="modal-actions">
         <button class="btn btn-primary" id="btnRenameBookOk">保存</button>
         <button class="btn" id="btnCancelRenameBook">取消</button>
@@ -1441,12 +1451,14 @@
   </div>
 
   <div class="modal" id="editPeriodModal">
-    <div class="modal-box modal-compact">
+    <div class="modal-box">
       <div class="modal-title">修改启用期间<button class="modal-x" data-modal-close="1">×</button></div>
-      <div class="form-row">
-        <label>启用期间</label><input id="epStart" class="inp" type="month">
+      <div class="modal-body">
+        <div class="form-row">
+          <label>启用期间</label><input id="epStart" class="inp" type="month">
+        </div>
+        <p class="set-hint modal-para">启用期间 = 账套记账起点。账套已有凭证/期初/结账数据时修改，仅影响期间下拉的起点与「启用期间」显示，不影响任何凭证与报表数据。</p>
       </div>
-      <p class="set-hint">启用期间 = 账套记账起点。账套已有凭证/期初/结账数据时修改，仅影响期间下拉的起点与「启用期间」显示，不影响任何凭证与报表数据。</p>
       <div class="modal-actions">
         <button class="btn btn-primary" id="btnSaveEditStart">保存</button>
         <button class="btn" id="btnCancelEditStart">取消</button>
@@ -1457,17 +1469,19 @@
   <div class="modal" id="cloudSyncModal">
     <div class="modal-box">
       <div class="modal-title">备份与恢复设置<button class="modal-x" data-modal-close="1">×</button></div>
-      <div class="form-row">
-        <label>服务器地址</label><input id="csUrl" class="inp" placeholder="https://dav.jianguoyun.com/dav/">
+      <div class="modal-body">
+        <div class="form-row">
+          <label>服务器地址</label><input id="csUrl" class="inp" placeholder="https://dav.jianguoyun.com/dav/">
+        </div>
+        <div class="form-row">
+          <label>账号</label><input id="csUser" class="inp" placeholder="完整登录邮箱">
+        </div>
+        <div class="form-row">
+          <label>应用密码</label><input id="csPass" class="inp" type="password" placeholder="坚果云「第三方应用」生成的应用密码">
+        </div>
+        <p class="set-hint" id="csPassHint" style="display:none">应用密码已保存在本机（上面显示为星号），升级软件不会丢失；要更换请清空后输入新密码。</p>
+        <p class="set-hint">在坚果云网页端：账户信息 → 安全选项 → 第三方应用管理 → 添加应用密码。</p>
       </div>
-      <div class="form-row">
-        <label>账号</label><input id="csUser" class="inp" placeholder="完整登录邮箱">
-      </div>
-      <div class="form-row">
-        <label>应用密码</label><input id="csPass" class="inp" type="password" placeholder="坚果云「第三方应用」生成的应用密码">
-      </div>
-      <p class="set-hint" id="csPassHint" style="display:none">应用密码已保存在本机（上面显示为星号），升级软件不会丢失；要更换请清空后输入新密码。</p>
-      <p class="set-hint">在坚果云网页端：账户信息 → 安全选项 → 第三方应用管理 → 添加应用密码。</p>
       <div class="modal-actions">
         <!-- 顺序统一：破坏性操作靠左（#btnCsClear 由 CSS margin-right:auto 顶到最左），
              其后「主操作 → 取消」与全站一致。此前是 [测试][保存][取消][清空]，
@@ -1481,20 +1495,22 @@
   </div>
 
   <div class="modal" id="subjectModal">
-    <div class="modal-box modal-compact">
+    <div class="modal-box">
       <div class="modal-title">新增科目<button class="modal-x" data-modal-close="1">×</button></div>
-      <div class="form-row"><label>科目编码</label><input id="subCode" class="inp" placeholder="子科目=父编码+数字位，请与同父现有下级保持一致"></div>
-      <div class="form-row"><label>科目名称</label><input id="subName" class="inp" placeholder="如 应收账款-客户"></div>
-      <div class="form-row"><label>科目类别</label>
-        <select id="subCls" class="inp">
-          <option value="asset">资产</option>
-          <option value="liability">负债</option>
-          <option value="equity">权益</option>
-          <option value="revenue">收入</option>
-          <option value="expense">费用</option>
-        </select>
+      <div class="modal-body">
+        <div class="form-row"><label>科目编码</label><input id="subCode" class="inp" placeholder="子科目=父编码+数字位，请与同父现有下级保持一致"></div>
+        <div class="form-row"><label>科目名称</label><input id="subName" class="inp" placeholder="如 应收账款-客户"></div>
+        <div class="form-row"><label>科目类别</label>
+          <select id="subCls" class="inp">
+            <option value="asset">资产</option>
+            <option value="liability">负债</option>
+            <option value="equity">权益</option>
+            <option value="revenue">收入</option>
+            <option value="expense">费用</option>
+          </select>
+        </div>
+        <p class="set-hint" id="subjNameTip" style="display:none">注意：科目名称修改后，以前期间凭证、报表上的科目名称都会变成新的科目名称。</p>
       </div>
-      <div class="k-tip info" id="subjNameTip" style="display:none">注意：科目名称修改后，以前期间凭证、报表上的科目名称都会变成新的科目名称。</div>
       <div class="modal-actions">
         <button class="btn btn-primary" id="btnSaveSubject">保存</button>
         <button class="btn" id="btnCloseSubject">取消</button>
@@ -1503,9 +1519,9 @@
   </div>
 
   <div class="modal" id="assetModal">
-    <div class="modal-box modal-wide">
+    <div class="modal-box modal-wide modal-xwide">
       <div class="modal-title">固定资产卡片<button class="modal-x" data-modal-close="1">×</button></div>
-      <div class="form-grid">
+      <div class="modal-body form-grid">
         <div class="form-section-title">基本信息</div>
         <div class="form-row form-row-full"><span class="form-hint" id="assetEditHint"></span></div>
         <div class="form-row"><label>资产编码</label><input id="aCode" class="inp" placeholder="留空自动生成"></div>
@@ -1513,7 +1529,7 @@
         <div class="form-row"><label class="req">固定资产科目</label><input id="aFaAcct" class="inp-sel" placeholder="输入编码或名称" autocomplete="off"></div>
         <!-- 使用部门已由「自由文本」改为下拉（option value = 部门**名称**，与卡片 fa.dept 同口径）：
              自由文本无法与部门档案对齐，是「按部门筛选筛不到」的根源。 -->
-        <div class="form-row"><label class="req">使用部门</label><select id="aDept" class="inp-sel"><option value="">请选择</option></select><a href="javascript:;" id="btnAddDeptInForm" class="btn-link" style="flex:0 0 auto;margin-left:8px;white-space:nowrap" title="没找到合适的部门？点此直接新增（会写入部门档案，工资/折旧汇总也能用）">＋部门</a></div>
+        <div class="form-row"><label class="req">使用部门</label><select id="aDept" class="inp-sel"><option value="">请选择</option></select><a href="javascript:;" id="btnAddDeptInForm" class="btn-link" title="没找到合适的部门？点此直接新增（会写入部门档案，工资/折旧汇总也能用）">＋部门</a></div>
         <div class="form-row"><label class="req">开始使用日期</label><input id="aAcq" class="inp" type="date"></div>
         <div class="form-row"><label class="req">原值</label><input id="aOriginal" class="inp" type="number"></div>
         <div class="form-row"><label class="req">累计折旧科目</label><input id="aAccDeprAcct" class="inp-sel" placeholder="输入编码或名称" autocomplete="off"></div>

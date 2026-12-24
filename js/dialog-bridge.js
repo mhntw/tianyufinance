@@ -27,7 +27,7 @@
 //   ③ 「（」开头必须另起一块：文案普遍写成「问句\n（补充说明）」，括号前是单换行而非空行，
 //      若等空行才断块，旁注会被并进问句段；且块类型只由首行决定，后续行延续该块
 //      （多行括号说明的第二行并不以「（」开头）
-// 缩进统一由容器给（见 showDialog 的 .modal-body padding-left），这里只管块划分。
+// 缩进与段距统一由 CSS 的 .modal-para / .modal-list / .modal-body 基线提供，这里只管块划分。
 // 文本一律先做 HTML 转义（文案里嵌的是卡片名等用户数据）。
 function renderDialogBody(msg) {
   function esc1(s) {
@@ -49,15 +49,13 @@ function renderDialogBody(msg) {
     cur.lines.push(ln);
   });
   if (!blocks.length) return '';
-  return blocks.map(function (b, i) {
-    var last = (i === blocks.length - 1);
+  return blocks.map(function (b) {
     var html = b.lines.join('<br>');   /* escape-ok: lines 来自第 40 行 esc1(msg) 之后的切分，整段文本已转义 */
     if (b.type === 'list') {
-      // 列表项：在正文缩进之上再挂一级（符号凸出、文字对齐、多项成列）
-      return '<p style="' + (last ? 'margin:0;' : 'margin:0 0 4px;') +
-        'padding-left:1em;text-indent:-1em;">' + html + '</p>';
+      // 列表项：悬挂缩进（符号凸出、文字对齐、多项成列），样式统一走 .modal-list
+      return '<p class="modal-list">' + html + '</p>';
     }
-    return '<p style="' + (last ? 'margin:0;' : 'margin:0 0 10px;') + '">' + html + '</p>';
+    return '<p class="' + (b.type === 'note' ? 'modal-note modal-para' : 'modal-para') + '">' + html + '</p>';
   }).join('');
 }
 
@@ -79,14 +77,13 @@ function showDialog(opts) {
     overlay.className = 'modal modal-top';         // 层级走 .modal-top 类，不再内联 zIndex
     overlay.setAttribute('data-backdrop', 'close'); // 点遮罩 = 取消（全局委托统一处理）
     overlay.innerHTML =   /* escape-ok: safeTitle 走 esc()，正文走 renderDialogBody()（内部 esc1），输入值 esc(..., true) */
-      // 宽度交给 .modal-box 的常规档 400px（全站 5 档宽度之一），长文案交给 .modal-body 折行。
+      // 宽度交给 .modal-box 的常规档 400px（单列表单 / 确认框固定档），长文案交给 .modal-body 折行。
       '<div class="modal-box">' +
         // 标题栏必须带 ×（全站统一）：data-modal-close 由全局委托接管 → closeModal → __onClose
         '<div class="modal-title">' + safeTitle +
           '<button class="modal-x" data-modal-close="1" aria-label="关闭">×</button></div>' +
-        // 正文整体左缩进：层次 =「标题顶格 ↔ 正文缩进」，一次设置覆盖所有内容，不必逐段判断
-        // "超高可滚动"由样式表 .modal-body 统一提供（max-height:60vh + overflow:auto）。
-        '<div class="modal-body" style="line-height:1.75;word-break:break-word;padding-left:1em;">' +
+        // 正文缩进与超高滚动由样式表 .modal-body 统一提供（16px 内边距 + 弹性滚动区，标题/按钮固定）
+        '<div class="modal-body">' +
           renderDialogBody(opts.message) +
           (isInput
             ? '<input class="inp ty-dlg-input" type="text" value="' + esc(opts.input.value, true) +
